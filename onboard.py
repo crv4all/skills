@@ -4,6 +4,9 @@
 Run it with ``python3 onboard.py`` (Windows: ``py onboard.py``). It is safe to run
 again: a second run is the way to update everything.
 
+The skills checkout follows the latest release tag (v<major>.<minor>.<patch>), detached;
+a checkout with local changes or on a branch other than main is left where it is.
+
 It never installs software for you, never prints a private key or a passphrase,
 and talks to git only over SSH. The one exception is reading the public skills
 repository anonymously over https when you have no GitHub SSH access.

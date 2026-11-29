@@ -437,6 +437,15 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Releases follow a version bump.** Merging a pull request that raises the version in
+  `pyproject.toml` and has a matching `## [x.y.z]` changelog section makes the `release`
+  workflow tag the commit CI tested and publish a GitHub Release with that section as its
+  notes; any other merge releases nothing. `CONTRIBUTING.md` says how to cut one.
+- **Installs follow the latest release.** `onboard.py` checks the skills checkout out at the
+  newest `v<major>.<minor>.<patch>` tag, detached, unless it has local changes or is on a
+  branch other than `main`; `install.sh` records the tag as `version=` in the stamp; the
+  readiness check C4 reports `installed v0.2.0, latest release v0.3.0` as a warning with the
+  fix `python3 onboard.py`. A stale install is never a stop.
 - **`contribution` records where an architecture contribution stands, and the team
   can see them.** `aidlc_state.py contribution --bolt B --concern C --status
   draft|proposed|merged [--note "..."]` checks that

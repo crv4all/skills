@@ -88,6 +88,15 @@ skills changed. A skill you have edited locally is skipped with a warning
 unless you pass `--force`, because a silent overwrite of a local fix is worse
 than an out-of-date skill.
 
+Releases are GitHub tags named `v<major>.<minor>.<patch>`, each with a GitHub
+Release whose notes are the matching [CHANGELOG](../CHANGELOG.md) section.
+`python3 onboard.py` checks out the newest one, detached, and installs from it;
+`install.sh` records that tag as `version=` in each skill's `.crv-install` stamp.
+The readiness check compares the stamp with the newest release on the remote and
+reports `installed v0.2.0, latest release v0.3.0` as a warning with the fix
+`python3 onboard.py`. A stale install is never a stop. Before the first release
+exists, and for a checkout that is not at a release, the check compares commits.
+
 For project installs, commit the skill directory. That is what makes the same
 context available to a colleague and to CI agents.
 

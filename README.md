@@ -54,7 +54,10 @@ build, because a skill nobody can find is a skill nobody uses.
 
 New to the AI-DLC process? Run `python3 onboard.py` from a clone of this
 repository: it sets up SSH for Azure DevOps, clones the planning repo and the ADR
-registry, installs the skills and checks that the machine is ready.
+registry, installs the skills and checks that the machine is ready. The skills
+checkout follows the latest release (a `v<major>.<minor>.<patch>` tag), not `main`;
+run it again to move to a newer one. A checkout with local changes, or on a branch
+other than `main`, is left where it is.
 
 ```bash
 git clone <this-repo> ~/src/agent-skills
