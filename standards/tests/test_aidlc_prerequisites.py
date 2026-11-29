@@ -449,6 +449,56 @@ def test_installed_skills_behind_the_checkout_warn_with_the_update_command(env: 
     assert code == 0 and data["verdict"] == "ok, with warnings"
 
 
+def stamp_version(env: Env, skill: str, commit: str, version: str) -> None:
+    stamp(env, skill, commit)
+    path = env.tmp / "home" / ".claude" / "skills" / skill / ".crv-install"
+    path.write_text(path.read_text(encoding="utf-8") + f"version={version}\n", encoding="utf-8")
+
+
+def release(env: Env, bare: Path, other: Path, tag: str) -> None:
+    env.git(other, "tag", tag)
+    env.git(other, "push", "-q", "origin", tag)
+
+
+def test_an_install_older_than_the_latest_release_names_both_and_the_fix(env: Env) -> None:
+    clone, bare, other = registry_with_origin(env)
+    head = env.git(clone, "rev-parse", "HEAD")
+    stamp_version(env, "crv-aidlc", head, "v0.2.0")
+    release(env, bare, other, "v0.2.0")
+    release(env, bare, other, "v0.10.0")  # newest by number, not by text
+    release(env, bare, other, "aidlc-pilot-1")  # not a release
+    check = check_of(env.data("--skills-checkout", str(clone))[1], "C4")
+    assert check["status"] == "outdated"
+    assert "installed v0.2.0, latest release v0.10.0" in check["detail"]
+    assert "older checkout" not in check["detail"]
+    assert "onboard.py" in check["fix"]
+    code, data = env.data("--skills-checkout", str(clone))
+    assert code == 0 and data["verdict"] == "ok, with warnings"  # a warning, never a stop
+
+
+def test_an_install_at_the_latest_release_is_current(env: Env) -> None:
+    clone, bare, other = registry_with_origin(env)
+    head = env.git(clone, "rev-parse", "HEAD")
+    stamp_version(env, "crv-aidlc", head, "v0.2.0")
+    release(env, bare, other, "v0.2.0")
+    assert check_of(env.data("--skills-checkout", str(clone))[1], "C4")["status"] == "ok"
+
+
+def test_without_a_release_the_stamp_is_compared_by_commit_as_before(env: Env) -> None:
+    clone, bare, other = registry_with_origin(env)
+    release(env, bare, other, "aidlc-pilot-1")
+    stamp(env, "crv-aidlc", env.git(clone, "rev-parse", "HEAD"))
+    assert check_of(env.data("--skills-checkout", str(clone))[1], "C4")["status"] == "ok"
+
+
+def test_offline_does_not_look_for_releases(env: Env) -> None:
+    clone, bare, other = registry_with_origin(env)
+    stamp_version(env, "crv-aidlc", env.git(clone, "rev-parse", "HEAD"), "v0.1.0")
+    release(env, bare, other, "v0.2.0")
+    check = check_of(env.data("--skills-checkout", str(clone), "--offline")[1], "C4")
+    assert check["status"] == "warning" and "--offline" in check["detail"]
+
+
 def test_manual_items_are_listed_and_never_counted(env: Env) -> None:
     code, data = env.data()
     assert code == 0 and len(data["manual"]) == 4
