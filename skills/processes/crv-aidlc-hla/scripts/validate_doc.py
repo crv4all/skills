@@ -45,7 +45,7 @@ checks (each failure is a finding, exit 1):
               not empty; "Not applicable: <reason>" only where the template says Optional
   placeholders  no <...> markers, TODO, TBD or FIXME outside HTML comments
   decisions   ids in the Design decisions table are unique and ascending; a TDD's
-              ids come after every id in the HLA and its decision record
+              ids do not reuse any id declared in the HLA or its decision record
   adrs        cited ADR ids exist in --adr-index (non-accepted status is a warning)
   diagrams    every mermaid fence is non-empty and followed by text
   consistency (hla) every cited D<n> is declared in hla-decisions.md next to the document
@@ -644,7 +644,7 @@ def table_ids(doc: Doc, section: dict[str, Any], report: Report) -> list[tuple[i
     return found
 
 
-def check_decisions(doc: Doc, report: Report, floor: int) -> list[str]:
+def check_decisions(doc: Doc, report: Report, taken: set[int]) -> list[str]:
     section = doc.section(DECISIONS_SECTION)
     if section is None or NOT_APPLICABLE.match(section["body"]):
         return []
@@ -656,11 +656,11 @@ def check_decisions(doc: Doc, report: Report, floor: int) -> list[str]:
             report.add("decision-duplicate", line, f"D{number} appears twice")
         elif number < previous:
             report.add("decision-order", line, f"D{number} comes after D{previous}")
-        if number <= floor:
+        if number in taken:
             report.add(
                 "decision-not-new",
                 line,
-                f"D{number} is not new: the HLA record already reaches D{floor}",
+                f"D{number} is not new: already declared in the HLA",
             )
         seen.add(number)
         previous = max(previous, number)
@@ -743,17 +743,17 @@ def read_doc(path: Path) -> Doc:
         die(EXIT_MALFORMED, f"{path}: not valid UTF-8; re-save it as UTF-8")
 
 
-def check_hla_link(path: Path, header: dict[str, Any], report: Report) -> int:
-    """Return the highest decision id recorded for the linked HLA (0 when unknown)."""
+def check_hla_link(path: Path, header: dict[str, Any], report: Report) -> set[int]:
+    """Return the decision ids declared in the linked HLA and its decision record."""
     link = header.get("hla_link")
     if not isinstance(link, str) or not link.strip() or is_placeholder(link):
-        return 0
+        return set()
     target = Path(link).expanduser()
     if not target.is_absolute():
         target = path.parent / target
     if not target.is_file():
         report.add("hla-link-unresolved", 1, f"hla_link '{link}' does not resolve to a file")
-        return 0
+        return set()
     hla = read_doc(target)
     hla_header, error = read_header(hla)
     status = (hla_header or {}).get("status")
@@ -767,12 +767,14 @@ def check_hla_link(path: Path, header: dict[str, Any], report: Report) -> int:
             f"{link}: the HLA is still in review (status '{status}'); "
             "decisions this TDD builds on may change",
         )
-    texts = ["\n".join(hla.lines)]
-    record = target.parent / "hla-decisions.md"
-    if record.is_file():
-        texts.append(strip_block(record.read_text(encoding="utf-8", errors="replace")))
-    numbers = [int(n) for text in texts for n in DECISION_ID.findall(text)]
-    return max(numbers, default=0)
+    taken: set[int] = set()
+    hla_decisions = hla.section(DECISIONS_SECTION)
+    if hla_decisions is not None and not NOT_APPLICABLE.match(hla_decisions["body"]):
+        taken.update(number for _, number in table_ids(hla, hla_decisions, Report()))
+    record = read_record(target.parent, RECORDS[:1])
+    if record is not None:
+        taken.update(record)
+    return taken
 
 
 def cell_texts(line: str) -> list[str]:
@@ -1010,8 +1012,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     header = check_header(doc, schema, report)
     check_sections(doc, expected, report, args.kind == "contribution")
     check_placeholders(doc, report)
-    floor = check_hla_link(path, header, report) if args.kind == "tdd" else 0
-    decisions = check_decisions(doc, report, floor)
+    taken = check_hla_link(path, header, report) if args.kind == "tdd" else set()
+    decisions = check_decisions(doc, report, taken)
     adrs = check_adrs(doc, header, index, report)
     check_diagrams(doc, report)
     kind_rules(path, doc, args.kind, header, report)

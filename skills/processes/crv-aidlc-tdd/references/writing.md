@@ -26,7 +26,7 @@ Used by the produce and refine steps. The answers are settled; this is about wri
 
 ## Design decisions table
 
-Same rule as the HLA: only departures from an accepted ADR, approaches new to the organisation, trade-offs that cost another team, and calls where reasonable architects would disagree. First column states the tension. `Id` holds the id from `tdd-decisions.md`, which must be higher than every id in the HLA and its record. Leave `Signed off by` empty: it is the reviewers' record. No qualifying row: mark the section not applicable with the reason.
+Same rule as the HLA: only departures from an accepted ADR, approaches new to the organisation, trade-offs that cost another team, and calls where reasonable architects would disagree. First column states the tension. `Id` holds the id from `tdd-decisions.md`, which must not reuse any id declared in the HLA or its record (the HLA may gain higher-numbered decisions later). Leave `Signed off by` empty: it is the reviewers' record. No qualifying row: mark the section not applicable with the reason.
 
 Departing from an accepted ADR here also fills `exception_link` in the header and adds a row to Risks.
 

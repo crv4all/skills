@@ -14,6 +14,12 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **TDD validation no longer rejects existing TDD decision ids after the HLA grows.**
+  `validate_doc.py --kind tdd` now checks TDD `Design decisions` ids for collisions
+  against ids actually declared in the linked HLA's `Design decisions` table and
+  `hla-decisions.md`, rather than requiring every TDD id to exceed the highest `D<n>`
+  mentioned anywhere in HLA prose or later HLA records. Real collisions, duplicate ids,
+  and non-ascending order inside the TDD still fail validation.
 - **The Inception references no longer say some artifacts need no Digest.** `user-stories`,
   `units-generation` and `delivery-planning` named a Digest for one file only, while the stage
   catalogue lists every artifact without `no_digest`, so the gate refused what the reference

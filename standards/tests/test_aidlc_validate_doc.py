@@ -337,11 +337,56 @@ def test_tdd_with_an_unresolved_hla_link(tmp_path: Path) -> None:
     assert code == 1 and codes(data) == ["hla-link-unresolved"]
 
 
-def test_tdd_decision_ids_must_come_after_the_hla_record(tmp_path: Path) -> None:
+def test_tdd_decision_ids_cannot_collide_with_hla_record(tmp_path: Path) -> None:
     accepted_hla(tmp_path)
-    (tmp_path / "hla-decisions.md").write_text("| D9 | 4 | x | y | A-Q1 | - |\n", "utf-8")
-    code, data = validate(tmp_path, build("tdd", ids="D8 D10"), "tdd")
+    (tmp_path / "hla-decisions.md").write_text(
+        "| Id | Layer | Decision | Reason | Source | Flag |\n"
+        "|---|---|---|---|---|---|\n"
+        "| D9 | 4 | x | y | A-Q1 | - |\n"
+        "| **D11** | 4 | z | y | A-Q2 | - |\n",
+        "utf-8",
+    )
+    code, data = validate(tmp_path, build("tdd", ids="D9 D10 D11"), "tdd")
+    assert code == 1 and codes(data) == ["decision-not-new", "decision-not-new"]
+    assert all("already declared in the HLA" in f["message"] for f in data["findings"])
+
+
+def test_tdd_decision_ids_cannot_collide_with_hla_table_without_record(tmp_path: Path) -> None:
+    accepted_hla(tmp_path)  # declares D1 and D2 in hla.md's Design decisions table
+    code, data = validate(tmp_path, build("tdd", ids="D2 D6"), "tdd")
     assert code == 1 and codes(data) == ["decision-not-new"]
+    assert "D2" in data["findings"][0]["message"]
+
+
+def test_tdd_decision_ids_remain_valid_after_hla_gains_higher_decisions_and_cites_tdd(
+    tmp_path: Path,
+) -> None:
+    # HLA declares D1, D2 and later D204, and its prose/record cites the TDD's D81 and D82.
+    hla_text = build(
+        "hla",
+        header={"status": "accepted", "signed_off_by": '"A"', "signed_off_on": '"2026-11-20"'},
+    )
+    prose = "Settled content for scope, from answer A-Q1."
+    assert prose in hla_text
+    hla_text = hla_text.replace(prose, f"{prose} The technical design adds D81.")
+    (tmp_path / "hla.md").write_text(hla_text, encoding="utf-8")
+    (tmp_path / "hla-decisions.md").write_text(
+        "| Id | Layer | Decision | Reason | Source | Flag |\n"
+        "|---|---|---|---|---|---|\n"
+        "| D1 | 1 | first | r | A-Q1 | - |\n"
+        "| D2 | 2 | second | r | A-Q2 | - |\n"
+        "| D204 | 4 | later evolution | follows D82 | C-Q1 | - |\n",
+        "utf-8",
+    )
+    code, data = validate(tmp_path, build("tdd", ids="D81 D82"), "tdd")
+    assert code == 0, data["findings"]
+    assert data["decisions"] == ["D81", "D82"]
+
+
+def test_tdd_decision_ids_still_enforce_uniqueness_and_order(tmp_path: Path) -> None:
+    accepted_hla(tmp_path)
+    code, data = validate(tmp_path, build("tdd", ids="D82 D81 D81"), "tdd")
+    assert code == 1 and set(codes(data)) == {"decision-order", "decision-duplicate"}
 
 
 @pytest.mark.parametrize(("skill", "kind"), [(HLA_SKILL, "hla"), (TDD_SKILL, "tdd")])
