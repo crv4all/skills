@@ -427,6 +427,88 @@ def test_skills_use_https_only_when_github_ssh_does_not_work(
     assert fake.ran(f"clone {ob.SKILLS_SSH_URL}")
 
 
+# --- following the latest release ---------------------------------------------------------
+
+
+TAGS = "aidlc-pilot-1\nv0.1.0\nv0.10.0\nv0.9.2\nv1.0.0-rc1\n"
+
+
+def skills_fake(fake: Fake, branch: str = "main", dirty: str = "", tags: str = TAGS) -> None:
+    fake.on("rev-parse --abbrev-ref HEAD", 0, branch)
+    fake.on("status --porcelain", 0, dirty)
+    fake.on("tag --list", 0, tags)
+    fake.on("remote get-url origin", 0, "git@github.com:crv4all/skills.git")
+    fake.on("rev-list --count", 0, "0")
+
+
+def test_the_newest_release_is_sorted_by_version_and_ignores_other_tags(ob: Any) -> None:
+    assert ob.newest_release(TAGS.split()) == "v0.10.0"  # not v0.9.2: numeric, not text
+    assert ob.newest_release(["aidlc-pilot-1", "v1.0.0-rc1", "release-2"]) is None
+
+
+def test_a_clean_main_checkout_moves_to_the_newest_release_detached(
+    ob: Any, fake: Fake, tmp_path: Path
+) -> None:
+    path = checkout(tmp_path)
+    skills_fake(fake)
+    status, detail = ob.skills_repo(options(ob, "--yes"), path)
+    assert status == "FIXED" and "moved to release v0.10.0" in detail
+    assert fake.ran("fetch --quiet --tags")
+    assert fake.ran("checkout --quiet --detach refs/tags/v0.10.0")
+
+
+def test_without_a_release_the_checkout_stays_on_main(ob: Any, fake: Fake, tmp_path: Path) -> None:
+    path = checkout(tmp_path)
+    skills_fake(fake, tags="aidlc-pilot-1\n")
+    status, detail = ob.skills_repo(options(ob, "--yes"), path)
+    assert status == "OK" and "release" not in detail and not fake.ran(" checkout ")
+
+
+def test_a_contributors_checkout_is_not_moved(ob: Any, fake: Fake, tmp_path: Path) -> None:
+    path = checkout(tmp_path)
+    skills_fake(fake, dirty=" M README.md")
+    status, detail = ob.skills_repo(options(ob, "--yes"), path)
+    assert status == "OK" and "local changes" in detail and not fake.ran(" checkout ")
+    fake.calls.clear()
+    fake.rules.clear()
+    skills_fake(fake, branch="feat/x")
+    status, detail = ob.skills_repo(options(ob, "--yes"), path)
+    assert "on branch feat/x" in detail and not fake.ran(" checkout ")
+
+
+def test_a_rerun_moves_a_release_checkout_to_a_newer_release(
+    ob: Any, fake: Fake, tmp_path: Path
+) -> None:
+    path = checkout(tmp_path)
+    skills_fake(fake, branch="HEAD")
+    fake.rules.insert(0, ("describe --tags", (0, "v0.9.2")))
+    status, detail = ob.skills_repo(options(ob, "--yes"), path)
+    assert status == "FIXED" and fake.ran("checkout --quiet --detach refs/tags/v0.10.0")
+    fake.calls.clear()
+    fake.rules.insert(0, ("describe --tags", (0, "v0.10.0")))
+    status, detail = ob.skills_repo(options(ob, "--yes"), path)
+    assert status == "OK" and "at release v0.10.0" in detail and not fake.ran(" checkout ")
+
+
+def test_a_detached_commit_that_is_not_a_release_is_left(
+    ob: Any, fake: Fake, tmp_path: Path
+) -> None:
+    path = checkout(tmp_path)
+    skills_fake(fake, branch="HEAD")
+    fake.rules.insert(0, ("describe --tags", (128, "fatal: no tag exactly matches")))
+    _status, detail = ob.skills_repo(options(ob, "--yes"), path)
+    assert "not a release" in detail and not fake.ran(" checkout ")
+
+
+def test_check_never_fetches_tags_or_moves_the_checkout(
+    ob: Any, fake: Fake, tmp_path: Path
+) -> None:
+    path = checkout(tmp_path)
+    skills_fake(fake)
+    ob.skills_repo(options(ob, "--check"), path)
+    assert not fake.ran("--tags") and not fake.ran(" checkout ")
+
+
 # --- the planning repo branch (real local git) -----------------------------------------
 
 
