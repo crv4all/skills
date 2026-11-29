@@ -43,10 +43,11 @@ The personas; the stories with priority and dependencies; the acceptance criteri
 
 In `docs/inception/user-stories/`:
 
+- Every artifact below starts with `## Digest`; the question and clarification files do not.
 - `user-stories-assessment.md`: Decision, Rationale, Factors.
 - `user-stories-questions.md` (and clarifications).
 - `personas.md`: one `## <Persona>` each with goals, context and pain points.
-- `stories.md`, starting with `## Digest`. Each story is `### US-n <title>` with: "As a ... I want ... so that ...", Covers (`FR-n`, `NFR-n`), Priority, Depends on (`US-n`), and a table `| AC-n.m | Given / When / Then |` (declare each `AC-n.m` in the first cell). Add a short note per INVEST property only where it is at risk.
+- `stories.md`. Each story is `### US-n <title>` with: "As a ... I want ... so that ...", Covers (`FR-n`, `NFR-n`), Priority, Depends on (`US-n`), and a table `| AC-n.m | Given / When / Then |` (declare each `AC-n.m` in the first cell). Add a short note per INVEST property only where it is at risk.
 
 ## Good
 

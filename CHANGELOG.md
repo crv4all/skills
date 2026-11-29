@@ -12,6 +12,11 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The Inception references no longer say some artifacts need no Digest.** `user-stories`,
+  `units-generation` and `delivery-planning` named a Digest for one file only, while the stage
+  catalogue lists every artifact without `no_digest`, so the gate refused what the reference
+  allowed.
+
 - **The Python 3.9 floor job runs on Ubuntu 24.04.** `ubuntu-latest` is now 26.04,
   and the published CPython 3.9 builds stop at 24.04, so the job failed while
   installing Python and never ran a script. The other jobs stay on `ubuntu-latest`;
