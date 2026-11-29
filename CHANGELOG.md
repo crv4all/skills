@@ -26,6 +26,12 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   presenting the underlying Construction stage as `Next:`, mark `Current:` and every Unit
   line as `(parked)` with the stage it stands at, and render the full normalized `Parked:`
   handover note without truncating at 300 characters.
+- **Stale pre-checkpoint wording removed from repository entry tables and references.**
+  Updated `README.md`, `skills/processes/README.md`, `crv-aidlc-hla/SKILL.md`,
+  `crv-aidlc-tdd/assets/tdd-template.md`, `tdd-header.schema.json`,
+  `crv-aidlc-tdd/references/writing.md`, and
+  `crv-aidlc-inception/references/requirements-analysis.md` to match checkpoints,
+  concern contributions, per-Slice releases, and non-blocking HLA review.
 - **The Inception references no longer say some artifacts need no Digest.** `user-stories`,
   `units-generation` and `delivery-planning` named a Digest for one file only, while the stage
   catalogue lists every artifact without `no_digest`, so the gate refused what the reference

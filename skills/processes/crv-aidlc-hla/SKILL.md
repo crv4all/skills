@@ -38,7 +38,7 @@ In `<bolt>/architecture/`:
 
 ## When not to use this
 
-- The Technical Design Document after an accepted HLA: `crv-aidlc-tdd`.
+- The Technical Design Document after an HLA: `crv-aidlc-tdd`.
 - Opening, resuming or routing a Bolt: `crv-aidlc`.
 - Requirements, stories, domain design or units: `crv-aidlc-inception`. It reads the HLA.
 - Writing an ADR: that belongs in the ADR registry, not here.

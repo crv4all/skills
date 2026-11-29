@@ -10,7 +10,7 @@ reviewers:
 signed_off_by: ""
 signed_off_on: ""
 service_name: "<service or component>"
-hla_link: "<path to the accepted HLA, normally hla.md>"
+hla_link: "<path to the HLA, normally hla.md>"
 trigger:
   - <review-request, an impact flag, or override>
 adr_links: []
