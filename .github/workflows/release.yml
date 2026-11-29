@@ -23,7 +23,14 @@ jobs:
   release:
     name: tag and publish
     # A dispatch run has no CI result to gate on; it releases the current main.
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # A CI run counts only when it was a push to this repository: a fork's pull
+    # request from a branch it calls main also matches `branches: [main]`, and
+    # its code must never run with a token that can write here.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -36,6 +43,7 @@ jobs:
         with:
           ref: ${{ env.RELEASE_SHA }}
           fetch-depth: 0
+          persist-credentials: false
       - name: decide, and write the notes
         id: plan
         run: python3 standards/scripts/release_notes.py --notes-file "$RUNNER_TEMP/notes.md" --github-output
