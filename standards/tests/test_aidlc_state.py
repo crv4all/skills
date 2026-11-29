@@ -1792,3 +1792,61 @@ def test_a_parked_bolt_still_answers_status_sync_context_park_and_unpark(bolt: B
     code, data, _ = bolt.run("next")
     assert code == 0 and data.get("action") != "parked"
     assert bolt.run("gate", "--stage", "workspace-detection", "--approve", "--by", "B")[0] == 0
+
+
+def test_parked_status_and_overview_show_full_handover_and_do_not_advertise_construction(
+    bolt: Bolt,
+) -> None:
+    skip_inception(bolt)
+    load_units(bolt, [{"id": "u1"}])
+    tail = "Construction stages are not run in this Bolt. Open items: OI-1, OI-2."
+    note = ("Frame handover context covering every contract and slice. " * 7) + tail
+    assert len(note) > 400
+    assert bolt.run("park", "--note", note)[0] == 0
+
+    code, data, _ = bolt.run("status")
+    assert code == 0
+    assert data["action"] == "parked"
+    assert data["next_action"] == "parked (unpark to resume)"
+    assert data["parked"]["note"] == note
+
+    code, _, text = bolt.run("status", "--format", "text")
+    assert code == 0
+    assert "Current: functional-design [u1], step todo (parked)" in text
+    assert "Next: parked (unpark to resume)" in text
+    assert "Next: decide: functional-design" not in text
+    assert "  u1 | - | functional-design (parked)" in text
+    assert "functional-design decide" not in text
+    assert f"Parked: {note}" in text
+    assert tail in text
+
+    ov_json = subprocess.run(
+        [sys.executable, str(SCRIPT), "overview", "--root", str(bolt.root)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    row = json.loads(ov_json.stdout)["bolts"][0]
+    assert row["next"] == "parked (unpark to resume)"
+    assert row["units"][0]["next"] == "functional-design (parked)"
+    assert row["parked"]["note"] == note
+
+    ov_text = subprocess.run(
+        [sys.executable, str(SCRIPT), "overview", "--root", str(bolt.root), "--format", "text"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert "  next: parked (unpark to resume)" in ov_text
+    assert f"  parked: {note}" in ov_text
+    assert "  next: decide: functional-design" not in ov_text
+    assert "  unit u1 | - | functional-design (parked)" in ov_text
+
+    assert bolt.run("unpark")[0] == 0
+    _, resumed, _ = bolt.run("status")
+    assert resumed["action"] == "decide"
+    assert "functional-design [u1]" in resumed["next_action"]
+    _, _, resumed_text = bolt.run("status", "--format", "text")
+    assert "Next: decide: functional-design [u1]" in resumed_text
+    assert "  u1 | - | functional-design decide" in resumed_text
+    assert "Parked:" not in resumed_text

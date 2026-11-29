@@ -987,6 +987,9 @@ def next_for_unit(
     return with_context(bolt, state, catalog, result)
 
 
+PARKED_NEXT = "parked (unpark to resume)"
+
+
 def parked_note(state: dict[str, Any]) -> str:
     return " ".join(str((state.get("parked") or {}).get("note", "")).split())
 
@@ -1673,6 +1676,7 @@ def cmd_status(
     bolt: Path, state: dict[str, Any], catalog: list[dict[str, Any]], fmt: str
 ) -> dict[str, Any]:
     nxt = compute_next(state, catalog)
+    parked = bool(state.get("parked"))
     progress = phase_progress(state, catalog)
     facts = {
         "id": state["id"],
@@ -1686,8 +1690,8 @@ def cmd_status(
         "slices": len(state["slices"]),
         "current": state["current"],
         "step": nxt.get("step"),
-        "action": nxt["action"],
-        "next_action": state["next_action"],
+        "action": "parked" if parked else nxt["action"],
+        "next_action": PARKED_NEXT if parked else state["next_action"],
         "parked": state["parked"],
         "jira": jira_facts(state),
     }
@@ -1724,6 +1728,8 @@ def cmd_status(
     lines.append(f"Units: {len(state['units'])} | Slices: {len(state['slices'])}")
     for row in details:
         step = f"{row['stage']} {row['action']}" if row["stage"] else "done"
+        if parked and row["stage"]:  # the position stays, the action is not offered
+            step = f"{row['stage']} (parked)"
         if row["verification_skipped"]:
             step += " (verification skipped)"
         waits = f" | {waits_sentence(row['blocked_by'])}" if row["blocked_by"] else ""
@@ -1742,18 +1748,18 @@ def cmd_status(
     lines.append(jira_line(state))
     if git_block is not None:
         lines.append(git_status_line(git_block))
+    suffix = " (parked)" if parked else ""
     if nxt["done"]:
-        lines.append("Current: none")
+        lines.append(f"Current: none{suffix}")
     elif nxt["action"] == "units":
-        lines.append("Current: per-unit stages (see the units above)")
+        lines.append(f"Current: per-unit stages (see the units above){suffix}")
     else:
-        lines.append(f"Current: {where_text(nxt)}, step {nxt['step']}")
+        lines.append(f"Current: {where_text(nxt)}, step {nxt['step']}{suffix}")
     if current_verdict:
         lines.append(f"Verdict: {current_verdict}")
-    lines.append(f"Next: {state['next_action']}")
+    lines.append(f"Next: {PARKED_NEXT if parked else state['next_action']}")
     if state["parked"]:
-        note = str(state["parked"].get("note", "")).replace("\n", " ")
-        lines.append(f"Parked: {note[:300]}")
+        lines.append(f"Parked: {parked_note(state)}")
     return {
         "text": "\n".join(
             lines[
@@ -1922,12 +1928,13 @@ def overview_row(bolt: Path, catalog: list[dict[str, Any]]) -> dict[str, Any]:
     for unit in live_units(state):
         nxt = next_for_unit(bolt, state, catalog, unit["id"])
         open_unit = not nxt["done"]
+        doing = "(parked)" if state.get("parked") else nxt["action"]
         units.append(
             {
                 "id": unit["id"],
                 "owner": unit.get("owner"),
                 "repo": unit.get("repo"),
-                "next": f"{nxt['stage']} {nxt['action']}" if open_unit else "done",
+                "next": f"{nxt['stage']} {doing}" if open_unit else "done",
                 "blocked_by": nxt["blocked_by"],
                 "story": unit.get("story"),
                 "pr": (unit.get("story_done") or {}).get("pr"),
@@ -1952,7 +1959,10 @@ def overview_row(bolt: Path, catalog: list[dict[str, Any]]) -> dict[str, Any]:
         "status": state["status"],
         "scope": state.get("scope"),
         "owner": state.get("owner") or None,
-        "next": describe_next(compute_next(state, catalog, bolt)),
+        "next": PARKED_NEXT
+        if state.get("parked")
+        else describe_next(compute_next(state, catalog, bolt)),
+        "parked": state.get("parked"),
         "units": units,
         "slices": [slice_row(bolt, state, catalog, s["id"]) for s in state["slices"]],
         "context": changes,
@@ -1973,6 +1983,8 @@ def overview_text(rows: list[dict[str, Any]]) -> str:
         owner = f", owner {row['owner']}" if row["owner"] else ""
         lines.append(f"{row['id']} [{row['status']}] {row['title']}{owner}")
         lines.append(f"  next: {row['next']}")
+        if row.get("parked"):
+            lines.append(f"  parked: {parked_note(row)}")
         for unit in row["units"]:
             waits = f" | {waits_sentence(unit['blocked_by'])}" if unit["blocked_by"] else ""
             lines.append(f"  unit {unit['id']} | {unit['owner'] or '-'} | {unit['next']}{waits}")

@@ -20,6 +20,12 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `hla-decisions.md`, rather than requiring every TDD id to exceed the highest `D<n>`
   mentioned anywhere in HLA prose or later HLA records. Real collisions, duplicate ids,
   and non-ascending order inside the TDD still fail validation.
+- **Resuming a parked Bolt shows the full handover note and does not advertise
+  Construction as next.** `aidlc_state.py status` and `overview` now report
+  `parked (unpark to resume)` (and JSON `action: "parked"` in `status`) instead of
+  presenting the underlying Construction stage as `Next:`, mark `Current:` and every Unit
+  line as `(parked)` with the stage it stands at, and render the full normalized `Parked:`
+  handover note without truncating at 300 characters.
 - **The Inception references no longer say some artifacts need no Digest.** `user-stories`,
   `units-generation` and `delivery-planning` named a Digest for one file only, while the stage
   catalogue lists every artifact without `no_digest`, so the gate refused what the reference
