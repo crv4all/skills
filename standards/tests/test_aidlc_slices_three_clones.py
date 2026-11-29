@@ -185,6 +185,11 @@ def test_three_engineers_add_a_slice_while_two_others_build(
             ],
         },
     )
+    ben_rel = "docs/construction/u2/code-generation"
+    ben_names = ("code-generation-plan.md", "unit-test-instructions.md", "code-summary.md")
+    team.files("Ben", ben_rel, ben_names, "code-summary.md")
+    write(team.bolt("Ben") / ben_rel / "source-manifest.json", "{}")
+    write(team.bolt("Ben") / ben_rel / "traceability.json", "{}")
     team.run("Ben", "step", "--stage", "code-generation", "--unit", "u2", "--to", "produced")
     ben_file = team.unit_file("Ben", "u2")
     team.run("Cleo", "slice", "--ready", "s2")
@@ -240,10 +245,10 @@ def test_three_engineers_add_a_slice_while_two_others_build(
         rel = f"docs/construction/{unit}/code-generation"
         names = ("code-generation-plan.md", "unit-test-instructions.md", "code-summary.md")
         team.files(who, rel, names, "code-summary.md")
-        if unit == "u1":  # Ben produced u2 above; Ana is a step behind
-            team.run(who, "step", "--stage", "code-generation", "--unit", unit, "--to", "produced")
         write(team.bolt(who) / rel / "source-manifest.json", "{}")
         write(team.bolt(who) / rel / "traceability.json", "{}")
+        if unit == "u1":  # Ben produced u2 above; Ana is a step behind
+            team.run(who, "step", "--stage", "code-generation", "--unit", unit, "--to", "produced")
         team.run(who, "gate", "--stage", "code-generation", "--unit", unit, "--approve")
         team.skip_unit_stages(who, unit, UNIT_STAGES[1:])
     team.pull()

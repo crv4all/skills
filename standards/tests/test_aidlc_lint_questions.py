@@ -298,11 +298,18 @@ def test_class_line_and_assumed_section(tmp_path: Path) -> None:
     assert code == 1 and codes(result) == ["should-not-ask"]
     assert codes(lint(tmp_path, with_class("reversible"))[1]) == ["should-not-ask"]
     assert codes(lint(tmp_path, with_class("urgent"))[1]) == ["class-unknown"]
-    assumed = GOOD + "\n## Assumed\n- Use snake_case because the repo does.\n- Tabs for indent\n"
+    assumed = (
+        GOOD
+        + "\n## Assumed\n- Use snake_case because the repo does. Confirmed by: the engineer.\n"
+        + "- Tabs for indent Confirmed by: the team.\n"
+    )
     code, result = lint(tmp_path, assumed)
     assert code == 1 and codes(result) == ["assumed-no-reason"] and result["questions"] == 1
-    only = "# Notes\n\n## Assumed\n- Use snake_case because the repo does.\n"
-    assert lint(tmp_path, only)[0] == 0  # only assumed choices, each with its reason
+    only = "# Notes\n\n## Assumed\n- Use snake_case because the repo does. Confirmed by: Ana.\n"
+    assert lint(tmp_path, only)[0] == 0  # only assumed choices, each with reason and confirmer
     bare = "# Notes\n\n## Assumed\n- Tabs for indent\n"
     code, result = lint(tmp_path, bare)
-    assert code == 1 and codes(result) == ["assumed-no-reason"]
+    assert code == 1 and codes(result) == ["assumed-no-reason", "assumption-no-confirmer"]
+    unconfirmed = "# Notes\n\n## Assumed\n- Use snake_case because the repo does.\n"
+    code, result = lint(tmp_path, unconfirmed)
+    assert code == 1 and codes(result) == ["assumption-no-confirmer"]

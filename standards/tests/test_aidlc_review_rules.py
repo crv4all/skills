@@ -42,7 +42,7 @@ def test_a_question_file_with_only_assumed_choices_passes_the_checkpoint(bolt: B
     write_artifacts(bolt)
     bolt.write(
         RA + "requirements-analysis-questions.md",
-        "# Questions\n\n## Assumed\n- Dates are UTC because the repo stores UTC.\n",
+        "# Questions\n\n## Assumed\n- Dates are UTC because the repo stores UTC. Confirmed by: the platform team.\n",
     )
     code, data, _ = bolt.run("gate", "--stage", "requirements-analysis", "--approve", "--by", "A")
     assert code == 0, data

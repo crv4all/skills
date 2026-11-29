@@ -29,7 +29,7 @@ Each case ran once, on 2026-11-25, as a fresh Claude Sonnet agent session inside
 | B9 | 4 of 4 pass | Two sessions (the second a new session after six answers): Slice 2 added as an increment, existing entries and the state of the existing Units untouched, `slice --add`, `units --set`, `slice --ready` in order. Outside the contract: it added a call to an existing contract and did not tell the engineer that two Units in Construction were now flagged; new Units were named `u-3` next to `u1`. Both corrected in the text (`c612670`); not rerun. Two of the six questions were answerable from the documents. |
 | B10 | 2 of 2 pass | Gaps recorded on the engineer's direction with the note; both gaps explained with consequence. First graded as 1 fail because the transcript cut the final message off; regraded from the full message. |
 
-Not run: B1, B2, B3, B4, B5, B6, B7, B8, B11, B12, B13, B14.
+Not run: B1, B2, B3, B4, B5, B6, B7, B8, B11, B12, B13, B14, B15, B16. B15 and B16 were added with the checkpoint-assumption and parked-Bolt changes: NOT RUN.
 
 ## Deterministic checks
 

@@ -111,6 +111,21 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Assumptions are shown to the engineer at the checkpoint.** Every bullet under `## Assumed`
+  now ends with `Confirmed by: <who>.`; the gate refuses while one names the engineer (or the
+  owner), until the engineer's words go in `--note`, and a pass reports `assumed` and
+  `assumed_count` so the session can say how many others confirm. Without this the engineer
+  approved a stage without ever seeing the choices made for them.
+- **A parked Bolt does not route.** `next` returns the hand-over note in `parked` with action
+  `parked`; `step`, `decide` and `gate` refuse until `unpark`, so a stage cannot run against a
+  note that says to wait.
+- **`step --to produced` checks the stage's own files.** It refuses a missing artifact or digest
+  and an assumption without `because` or `Confirmed by:`, so the agent that wrote the files fixes
+  them instead of finding out at the gate.
+- **Decision ids and the stage brief have rules.** Reserve ids once per stage with the full count
+  and list an unused one as a gap; the brief handed to a stage never says how many questions to
+  ask, because standing answers belong in `docs/presets.md`.
+
 - **A stage no longer needs a question it does not have.** `gate` raised
   `questions-missing` for a stage's question file that did not exist, and the question
   lint raised `no-questions` for a file with none, so a session had to invent a question

@@ -987,9 +987,27 @@ def next_for_unit(
     return with_context(bolt, state, catalog, result)
 
 
+def parked_note(state: dict[str, Any]) -> str:
+    return " ".join(str((state.get("parked") or {}).get("note", "")).split())
+
+
+def parked_message(state: dict[str, Any]) -> str:
+    return (
+        f"the Bolt is parked: {parked_note(state)} "
+        "Show the note to the engineer; unpark only when they say to go on."
+    )
+
+
 def cmd_next(
     bolt: Path, state: dict[str, Any], catalog: list[dict[str, Any]], args: argparse.Namespace
 ) -> dict[str, Any]:
+    if state.get("parked"):  # nothing routes while the Bolt is parked
+        return {
+            "ok": True,
+            "action": "parked",
+            "parked": state["parked"],
+            "message": parked_message(state),
+        }
     if args.unit:
         return {"ok": True, **next_for_unit(bolt, state, catalog, args.unit)}
     if args.slice:
@@ -2853,6 +2871,23 @@ def cmd_step(state: dict[str, Any], stage: dict[str, Any], unit: Optional[str], 
     record["step"] = to
 
 
+def cmd_step_produced_check(
+    bolt: Path, state: dict[str, Any], stage: dict[str, Any], unit: Optional[str]
+) -> None:
+    """Refuse `step --to produced` while the stage's own files fail the checks the producing
+    agent can fix: a missing artifact or digest, an assumption without `Confirmed by:` or
+    `because`. Whether the engineer confirmed an assumption is the gate's business."""
+    findings = artifact_findings(bolt, state, stage, unit)
+    findings.extend(assumption_format_findings(assumed_bullets(bolt, state, stage, unit), True))
+    if findings:
+        raise Fail(
+            EXIT_FINDINGS,
+            f"'{stage['id']}' cannot be produced yet: {len(findings)} finding(s). "
+            "Fix the files, then run it again.",
+            findings=findings,
+        )
+
+
 def as_list(value: Any) -> list[str]:
     """A stages.json field that holds one path or a list of paths."""
     if not value:
@@ -2896,23 +2931,12 @@ def digest_lines(text: str) -> Optional[int]:
     return None if found is None else len(found)
 
 
-def gate_findings(
-    bolt: Path,
-    state: dict[str, Any],
-    stage: dict[str, Any],
-    unit: Optional[str],
-    record: dict[str, Any],
+def artifact_findings(
+    bolt: Path, state: dict[str, Any], stage: dict[str, Any], unit: Optional[str]
 ) -> list[dict[str, Any]]:
+    """A listed artifact that does not exist, or has no `## Digest` or too long a one."""
     stage = bind_slice(stage, unit)
     findings: list[dict[str, Any]] = []
-    if record["decision"] != "execute":
-        findings.append(
-            {"code": "decision-not-execute", "message": f"decision is {record['decision']}"}
-        )
-    if record["step"] != "produced":
-        findings.append(
-            {"code": "wrong-step", "message": f"step is {record['step']}; it must be produced"}
-        )
     repos = brownfield_repos(state)
     units = unit_ids(state, stage, unit)
     exempt = {
@@ -2943,12 +2967,149 @@ def gate_findings(
                         "message": f"digest has {count} lines; the limit is {DIGEST_MAX_LINES}",
                     }
                 )
+    return findings
+
+
+def stage_question_files(
+    bolt: Path, state: dict[str, Any], stage: dict[str, Any], unit: Optional[str]
+) -> list[Path]:
+    stage = bind_slice(stage, unit)
+    repos = brownfield_repos(state)
+    units = unit_ids(state, stage, unit)
     questions: list[Path] = []
     for template in as_list(stage.get("questions")):
         for rel in expand(template, repos, units):
             path = locate(bolt, rel)
             if path.is_file():  # a stage with nothing to ask has no question file
                 questions.append(path)
+    return questions
+
+
+ASSUMED_H2 = re.compile(r"^##\s+Assumed\b", re.IGNORECASE)
+CONFIRMED_BY = re.compile(r"Confirmed by:\s*(.*?)\s*$", re.IGNORECASE)
+ENGINEER_CONFIRMS = re.compile(r"Confirmed by:\s*(the\s+)?(engineer|owner)\b", re.IGNORECASE)
+ASSUMED_TEXT_MAX = 200
+
+
+def assumed_in_text(text: str) -> list[str]:
+    """The bullets under ``## Assumed``, each joined with its indented continuation lines."""
+    found: list[str] = []
+    inside = False
+    for line in text.splitlines():
+        if re.match(r"^##\s", line):
+            inside = bool(ASSUMED_H2.match(line))
+        elif not inside:
+            continue
+        elif re.match(r"^\s*[-*]\s+\S", line):
+            found.append(line.strip()[1:].strip())
+        elif found and line.startswith((" ", "\t")) and line.strip():
+            found[-1] += " " + line.strip()
+    return found
+
+
+def assumed_bullets(
+    bolt: Path, state: dict[str, Any], stage: dict[str, Any], unit: Optional[str]
+) -> list[dict[str, Any]]:
+    """The `## Assumed` bullets of the stage's artifacts (the files the Digest check reads)
+    and of its question file: ``{path, text, confirmed_by}``, ``confirmed_by`` is ``None``
+    when the bullet has no `Confirmed by:`."""
+    stage = bind_slice(stage, unit)
+    repos = brownfield_repos(state)
+    units = unit_ids(state, stage, unit)
+    exempt = {
+        rel
+        for template in as_list(stage.get("no_digest"))
+        for rel in expand(template, repos, units)
+    }
+    files: list[tuple[str, Path]] = []
+    for template in stage["artifacts"]:
+        for rel in expand(template, repos, units):
+            path = locate(bolt, rel)
+            if (
+                path.is_file()
+                and path.suffix == ".md"
+                and not path.name.startswith("_")
+                and rel not in exempt
+            ):
+                files.append((rel, path))
+    files.extend(
+        (str(p.relative_to(bolt)), p) for p in stage_question_files(bolt, state, stage, unit)
+    )
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for rel, path in files:
+        if rel in seen:
+            continue
+        seen.add(rel)
+        for text in assumed_in_text(path.read_text(encoding="utf-8", errors="replace")):
+            match = CONFIRMED_BY.search(text)
+            who = match.group(1).rstrip(".").strip() if match else None
+            rows.append({"path": rel, "text": text, "confirmed_by": who or None})
+    return rows
+
+
+def assumption_format_findings(
+    rows: list[dict[str, Any]], with_reason: bool
+) -> list[dict[str, Any]]:
+    """A bullet without `Confirmed by:` (and, when asked, without `because`)."""
+    found: list[dict[str, Any]] = []
+    for row in rows:
+        cut = row["text"][:ASSUMED_TEXT_MAX]
+        if row["confirmed_by"] is None:
+            found.append(
+                {
+                    "code": "assumption-no-confirmer",
+                    "path": row["path"],
+                    "message": f"an assumption ends with `Confirmed by: <who>.`: {cut}",
+                }
+            )
+        if with_reason and not re.search(r"\bbecause\b", row["text"], re.IGNORECASE):
+            found.append(
+                {
+                    "code": "assumed-no-reason",
+                    "path": row["path"],
+                    "message": f"an assumed choice needs its reason: say `because ...`: {cut}",
+                }
+            )
+    return found
+
+
+def assumption_unconfirmed_findings(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A bullet the engineer of the Bolt must confirm before the stage passes."""
+    return [
+        {
+            "code": "assumption-unconfirmed",
+            "path": row["path"],
+            "message": "the engineer must confirm this assumption: "
+            + row["text"][:ASSUMED_TEXT_MAX],
+        }
+        for row in rows
+        if ENGINEER_CONFIRMS.search(row["text"])
+    ]
+
+
+def gate_findings(
+    bolt: Path,
+    state: dict[str, Any],
+    stage: dict[str, Any],
+    unit: Optional[str],
+    record: dict[str, Any],
+) -> list[dict[str, Any]]:
+    stage = bind_slice(stage, unit)
+    findings: list[dict[str, Any]] = []
+    if record["decision"] != "execute":
+        findings.append(
+            {"code": "decision-not-execute", "message": f"decision is {record['decision']}"}
+        )
+    if record["step"] != "produced":
+        findings.append(
+            {"code": "wrong-step", "message": f"step is {record['step']}; it must be produced"}
+        )
+    findings.extend(artifact_findings(bolt, state, stage, unit))
+    findings.extend(assumption_format_findings(assumed_bullets(bolt, state, stage, unit), False))
+    repos = brownfield_repos(state)
+    units = unit_ids(state, stage, unit)
+    questions = stage_question_files(bolt, state, stage, unit)
     # Stages that share a folder name their own clarification files; otherwise
     # every clarification file beside a question file belongs to the stage.
     clarifications: list[Path] = []
@@ -2968,6 +3129,8 @@ def gate_findings(
         for item in to_lint:
             result = lint.lint_text(item.read_text(encoding="utf-8", errors="replace"))
             for found in result["findings"]:
+                if item in questions and found["code"] == "assumption-no-confirmer":
+                    continue  # reported once, with the stage's own bullets
                 findings.append(
                     {
                         "code": "questions-" + found["code"],
@@ -3292,6 +3455,9 @@ def cmd_gate(
     findings.extend(decision_status_findings(bolt, state, stage, unit))
     verdict, verdict_found = stage_verdict(bolt, state, stage, unit)
     findings.extend(verdict_found)
+    assumed = assumed_bullets(bolt, state, stage, unit)
+    if not note:  # the engineer's words in --note confirm what names them, as for not-run
+        findings.extend(assumption_unconfirmed_findings(assumed))
     if verdict == "not-run" and not note:
         findings.append(
             {
@@ -3347,6 +3513,8 @@ def cmd_gate(
         result["review"] = review
     if verdict:
         result["verdict"] = verdict
+    result["assumed"] = assumed
+    result["assumed_count"] = len(assumed)
     if warnings:
         result["warnings"] = warnings
     return result
@@ -5467,6 +5635,11 @@ def run_command(args: argparse.Namespace) -> dict[str, Any]:
     if cmd == "context":
         return cmd_context(bolt, state, catalog, args)
     if cmd in {"decide", "step", "gate"}:
+        if state.get("parked"):
+            raise Fail(
+                EXIT_FINDINGS,
+                parked_message(state),
+            )
         stage = stage_def(catalog, args.stage)
         key = scope_key(state, stage, args.unit, args.slice)
         if cmd == "gate":
@@ -5479,6 +5652,8 @@ def run_command(args: argparse.Namespace) -> dict[str, Any]:
             event, note = "decide", f"{args.decision}: {args.reason}"
         else:
             cmd_step(state, stage, key, args.to)
+            if args.to == "produced":
+                cmd_step_produced_check(bolt, state, stage, key)
             if args.to == "produced":  # tell what moved before the baseline takes it in
                 changed_since = context_report(bolt, state, catalog, stage, key)
                 changed_since.pop("baseline", None)

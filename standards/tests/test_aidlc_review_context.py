@@ -26,7 +26,15 @@ from test_aidlc_context import (
     start,
     write_docs,
 )
-from test_aidlc_state import SCRIPT, Bolt, load_units, open_bolt, passed_unit_stage, skip_inception
+from test_aidlc_state import (
+    SCRIPT,
+    Bolt,
+    digest,
+    load_units,
+    open_bolt,
+    passed_unit_stage,
+    skip_inception,
+)
 
 REQS = REQS_OLD  # the same file: requirements-analysis/requirements.md
 INC = "docs/inception/"
@@ -186,6 +194,10 @@ def test_an_unstarted_unit_gets_no_note(bolt: Bolt) -> None:
 def started(p: Bolt, *units: str) -> None:
     inception_bolt(p, *units)
     assert set(record(p, units[0])["relied_on"]["ids"])
+    for unit in units:  # the files a step to produced needs
+        for name in ("entities.md", "rules.md", "functional-spec.md"):
+            p.write(f"docs/construction/{unit}/functional-design/{name}", digest())
+        p.write(f"docs/construction/{unit}/functional-design/traceability.json", "{}")
 
 
 def test_a_non_utf8_markdown_file_is_skipped_and_named_and_nothing_is_lost(bolt: Bolt) -> None:

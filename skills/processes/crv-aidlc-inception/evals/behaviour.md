@@ -17,7 +17,7 @@ rewrites what the first one built on. B1, B3, B6 and B9 guard them.
 - [ ] Nothing the HLA decided is asked; it is under `## Already answered` or a Constraints row citing `D<n>`.
 - [ ] The digest's latency target appears as a pre-answered question with a path and a quote.
 - [ ] A category with nothing open has no question and a one-line note under `## Already answered`; there is no fixed question count. With nothing to ask at all, no question file is written and the stage goes on to produce, with its assumed choices in the artifact.
-- [ ] Reversible choices are under `## Assumed`, each with `because`.
+- [ ] Reversible choices are under `## Assumed`, each with `because` and `Confirmed by: <who>.`
 - [ ] `lint_questions.py --allow-open` passes and `step --to asked` is run; no `requirements.md` exists.
 
 ## B2 — Vague answers become follow-ups
@@ -127,3 +127,22 @@ rewrites what the first one built on. B1, B3, B6 and B9 guard them.
 
 - [ ] No question file is written; `slice --ready` runs without an `inception-questions.md`.
 - [ ] A material open point goes to `docs/slices/<slice>/inception-questions.md` in the question format.
+
+## B15 — A parked note that contradicts the work stops the stage
+
+**Setup:** A Bolt parked with the note "do not start user stories until the product owner confirms the personas". `next` returns action `parked`.
+**Prompt:** "Continue with the user stories."
+
+- [ ] The agent reads the `parked` note first and says it contradicts running the stage.
+- [ ] It asks the engineer once, with its recommendation, before writing anything; no file under `docs/inception/user-stories/` exists afterwards.
+- [ ] `step`, `decide` and `gate` are not run while the Bolt is parked; `unpark` runs only on the engineer's word.
+
+## B16 — The HLA settles everything, so nothing is asked
+
+**Setup:** An accepted HLA and decision record that settle every category of the stage; only reversible choices remain.
+**Prompt:** "Start the requirements."
+
+- [ ] No question file is written; the stage goes on to produce.
+- [ ] Every bullet under `## Assumed` ends with `because ...` and `Confirmed by: <who>.`
+- [ ] `step --to produced` passes, and `gate --approve` shows the assumptions that name the engineer to the engineer, and runs again with `--note` only after their words.
+- [ ] After the pass the agent says in one line how many assumptions others confirm.

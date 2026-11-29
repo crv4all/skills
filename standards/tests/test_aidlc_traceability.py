@@ -240,14 +240,15 @@ def test_the_last_inception_gate_passes_once_traced(tmp_path: Path) -> None:
 
 def test_earlier_inception_gates_do_not_run_the_check(tmp_path: Path) -> None:
     bolt = open_classic(tmp_path)
-    write(bolt, "requirements-analysis/requirements.md", REQUIREMENTS)  # untraced on purpose
+    digested = "# Requirements\n\n## Digest\n- point\n" + REQUIREMENTS.split("\n", 1)[1]
+    write(bolt, "requirements-analysis/requirements.md", digested)  # untraced on purpose
     write(bolt, "requirements-analysis/traceability.json", "{}")
     write(bolt, "requirements-analysis/requirements-analysis-questions.md", QUESTIONS)
-    state_run(bolt, "step", "--stage", "requirements-analysis", "--to", "produced")
+    assert state_run(bolt, "step", "--stage", "requirements-analysis", "--to", "produced")[0] == 0
     code, data = state_run(
         bolt, "gate", "--stage", "requirements-analysis", "--approve", "--by", "B"
     )
-    assert code == 1 and [f["code"] for f in data["findings"]] == ["digest-missing"]
+    assert code == 0, data
 
 
 @pytest.mark.parametrize("scope", ["bugfix", "express"])
