@@ -1,0 +1,50 @@
+# Releases follow CI. Merging a pull request to main that bumps the version in
+# pyproject.toml is the whole trigger: once `ci` has passed on that commit, this
+# workflow tags it and publishes a GitHub Release with the CHANGELOG section as
+# notes. Every other merge finds the tag already there and does nothing.
+#
+# Actions are pinned to commit SHAs, as in ci.yml.
+name: release
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: tag and publish
+    # A dispatch run has no CI result to gate on; it releases the current main.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      # The commit CI tested. A later push to main must not be tagged by this run.
+      RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          fetch-depth: 0
+      - name: decide, and write the notes
+        id: plan
+        run: python3 standards/scripts/release_notes.py --notes-file "$RUNNER_TEMP/notes.md" --github-output
+      - name: tag and publish
+        if: steps.plan.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          set -eu
+          gh release create "$TAG" --target "$RELEASE_SHA" --title "$TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md"
