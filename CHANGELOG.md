@@ -14,6 +14,14 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The Bolt workspace file is shared and opens on every machine.** It held absolute
+  paths, the ADR registry and per-machine extra folders, and the skill told people to
+  gitignore it, so it worked only for whoever generated it. It is now committed with the
+  Bolt and lists only the planning repo and the targets, each cloned next to the planning
+  repo, with paths relative to the file; a person's `settings` survive a rewrite. A
+  target kept elsewhere is reported (`next_to_planning: false`), and `workspace --extra`
+  folders go only into this machine's `claude_command`. A planning repo that ignores
+  `*.code-workspace` needs that line removed.
 - **TDD validation no longer rejects existing TDD decision ids after the HLA grows.**
   `validate_doc.py --kind tdd` now checks TDD `Design decisions` ids for collisions
   against ids actually declared in the linked HLA's `Design decisions` table and
@@ -459,6 +467,11 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`status` calls out architecture changes.** It opens with the decisions recorded since
+  this machine last looked (the last 7 days on a first look): departures, contested and
+  cross-team ones first and marked `!`, each with who, when and which earlier decisions it
+  supersedes, replaces or amends, at most five lines. Construction records each deviation
+  from the architecture as a decision row flagged `departure`, so it reaches this list.
 - **Releases follow a version bump.** Merging a pull request that raises the version in
   `pyproject.toml` and has a matching `## [x.y.z]` changelog section makes the `release`
   workflow tag the commit CI tested and publish a GitHub Release with that section as its
