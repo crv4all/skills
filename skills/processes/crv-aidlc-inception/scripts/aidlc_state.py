@@ -1379,8 +1379,22 @@ def extras(bolt: Path, state: dict[str, Any]) -> list[dict[str, str]]:
     return mine + [item for item in held if item["name"] not in names]
 
 
+def shared_folders(file: Path, root: Path, state: dict[str, Any]) -> list[dict[str, str]]:
+    """The committed workspace: the planning repo, then each target, relative to ``file``.
+
+    Every target is expected next to the planning repo, so the file is the same on every
+    machine. Local folders (ADR registry, extras, a checkout kept elsewhere) never go in it.
+    """
+    base = file.parent.resolve()
+    folders = [{"path": Path(os.path.relpath(root, base)).as_posix()}]
+    for target in state["targets"]:
+        near = sibling(root, target["repo"])
+        folders.append({"path": Path(os.path.relpath(near, base)).as_posix()})
+    return folders
+
+
 def workspace_folders(bolt: Path, state: dict[str, Any]) -> list[dict[str, str]]:
-    """Every folder a person works in for this bolt, in a fixed order."""
+    """Every folder this machine opens for the bolt, absolute: the terminal command's list."""
     root = planning_root(bolt)
     folders = [
         {"name": f"bolt: {DATE_PREFIX.sub('', state['id'])}", "path": str(bolt.resolve())},
@@ -1499,17 +1513,36 @@ def inspect_checkout(name: str, role: str, raw: str, fetch: bool) -> dict[str, A
 def write_workspace(
     bolt: Path, state: dict[str, Any], out: Optional[Path], fetch: bool
 ) -> dict[str, Any]:
-    """Write the multi-root workspace file and report each checkout; targets stay untouched."""
-    folders = workspace_folders(bolt, state)
+    """Write the shared multi-root workspace file and report each checkout.
+
+    The file is committed with the bolt: relative paths only, the planning repo and its
+    targets only. Targets stay untouched.
+    """
+    root = planning_root(bolt)
     file = out if out is not None else bolt / f"{state['id']}{WORKSPACE_SUFFIX}"
     if not file.parent.is_dir():
         die(EXIT_INPUT, f"{file.parent}: folder for --out does not exist.")
-    file.write_text(json.dumps({"folders": folders}, indent=2) + "\n", encoding="utf-8")
-    root = planning_root(bolt)
-    checkouts = [
-        inspect_checkout(t["repo"], "target", str(repo_dir(root, t["repo"], t.get("path"))), fetch)
-        for t in state["targets"]
-    ]
+    folders = shared_folders(file, root, state)
+    settings: Any = {}
+    if file.is_file():
+        with contextlib.suppress(json.JSONDecodeError, UnicodeDecodeError):
+            old = json.loads(file.read_text(encoding="utf-8"))
+            if isinstance(old, dict) and isinstance(old.get("settings"), dict):
+                settings = old["settings"]  # a person's settings survive a rewrite
+    body = {"name": state["id"], "folders": folders, "settings": settings}
+    file.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+    checkouts = []
+    for t in state["targets"]:
+        where = repo_dir(root, t["repo"], t.get("path"))
+        row = inspect_checkout(t["repo"], "target", str(where), fetch)
+        near = sibling(root, t["repo"])
+        row["next_to_planning"] = near.is_dir() and near.resolve() == where.resolve()
+        if row["exists"] and not row["next_to_planning"]:
+            row["note"] = (
+                f"not next to the planning repo; the shared workspace opens {near}: "
+                "clone or move it there"
+            )
+        checkouts.append(row)
     for extra in extras(bolt, state):
         row = inspect_checkout(extra["name"], "extra", extra["path"], fetch)
         if row["is_git"]:
@@ -1517,7 +1550,7 @@ def write_workspace(
     return {
         "file": str(file.resolve()),
         "folders": folders,
-        "claude_command": claude_command(folders, planning_root(bolt)),
+        "claude_command": claude_command(workspace_folders(bolt, state), root),
         "checkouts": checkouts,
         "stale": [row["name"] for row in checkouts if row["stale"]],
     }
@@ -5216,12 +5249,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     add("codekb-status", "Is each target's shared code knowledge fresh, stale or missing.")
 
-    sp = add("workspace", "Write the multi-root workspace file and report each checkout.")
+    sp = add(
+        "workspace", "Write the shared workspace file (relative paths) and report each checkout."
+    )
     sp.add_argument(
         "--extra",
         action="append",
         metavar="name=path",
-        help="Extra folder, kept in .aidlc-local.json; repeatable. name= with no path removes it.",
+        help="Extra folder for this machine's claude command only, never the shared workspace; "
+        "kept in .aidlc-local.json; repeatable. name= with no path removes it.",
     )
     sp.add_argument(
         "--fetch",
