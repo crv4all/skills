@@ -323,9 +323,14 @@ install_one() {
   mv "$dest.crv-tmp" "$dest"
 
   checksum=$(tree_checksum "$dest")
+  # The release tag the checkout is at, empty when it is not at one (a branch, a
+  # commit between releases). The readiness check compares it with the newest release.
+  version=$(git -C "$SOURCE_DIR" tag --points-at HEAD 'v*' 2>/dev/null \
+    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1 || true)
   {
     printf 'source=%s\n' "${REPO_URL:-$SKILLS_HTTPS_URL}"
     printf 'commit=%s\n' "$(git -C "$SOURCE_DIR" rev-parse HEAD 2>/dev/null || true)"
+    printf 'version=%s\n' "$version"
     printf 'ref=%s\n' "$REPO_REF"
     printf 'installed_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf 'checksum=%s\n' "$checksum"

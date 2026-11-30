@@ -22,6 +22,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -365,6 +366,20 @@ def read_stamp(path: Path) -> dict[str, str]:
     return values
 
 
+RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+
+
+def release_key(tag: str) -> Optional[tuple[int, int, int]]:
+    """``v1.2.3`` as (1, 2, 3); None for any other tag (aidlc-pilot-1, a pre-release)."""
+    found = RELEASE_TAG.match(tag.strip())
+    return (int(found.group(1)), int(found.group(2)), int(found.group(3))) if found else None
+
+
+def newest_release(tags: list[str]) -> Optional[str]:
+    keyed = [(key, tag.strip()) for tag in tags if (key := release_key(tag)) is not None]
+    return max(keyed)[1] if keyed else None
+
+
 def c4_current(found: dict[str, Path], checkout: Optional[Path], offline: bool) -> dict[str, str]:
     name = "Skills current"
     homes = [Path.home() / ".claude" / "skills", Path.home() / ".cursor" / "skills"]
@@ -381,18 +396,40 @@ def c4_current(found: dict[str, Path], checkout: Optional[Path], offline: bool) 
         return check("C4", name, "conditional", "skipped", "no skills checkout to compare with")
     head = git_value("-C", str(checkout), "rev-parse", "HEAD")
     issues: list[str] = []
-    old = [n for n, st in stamps.items() if not st.get("commit") or st.get("commit") != head]
+    note = ""
+    latest: Optional[str] = None
+    if offline:
+        note = " (remote not checked: --offline)"
+    elif (
+        git_value("-C", str(checkout), "fetch", "--quiet", "--tags", timeout=60, network=True)
+        is None
+    ):
+        note = " (remote not reached: compared with the local checkout)"
+    else:
+        latest = newest_release(
+            (git_value("-C", str(checkout), "tag", "--list", "v*") or "").split()
+        )
+    # Installs follow the latest release. A stamp with no version is a build of a checkout
+    # that is not at a release (a contributor on main); it is compared by commit as before.
+    stale_release: dict[str, str] = {}
+    if latest is not None:
+        for n, st in stamps.items():
+            have, want = release_key(st.get("version", "")), release_key(latest)
+            if have is not None and want is not None and have < want:
+                stale_release[n] = st["version"]
+    for installed in sorted(set(stale_release.values())):
+        names = sorted({n.split(" (")[0] for n, v in stale_release.items() if v == installed})
+        issues.append(f"installed {installed}, latest release {latest}: " + ", ".join(names))
+    old = [
+        n for n, st in stamps.items()
+        if n not in stale_release and (not st.get("commit") or st.get("commit") != head)
+    ]  # fmt: skip
     if old:
         issues.append(
             "installed from an older checkout: "
             + ", ".join(sorted({n.split(" (")[0] for n in old}))
         )
-    note = ""
-    if offline:
-        note = " (remote not checked: --offline)"
-    elif git_value("-C", str(checkout), "fetch", "--quiet", timeout=60, network=True) is None:
-        note = " (remote not reached: compared with the local checkout)"
-    else:
+    if not note:
         counts = git_value("-C", str(checkout), "rev-list", "--count", "HEAD..@{u}")
         if counts and counts.isdigit() and int(counts) > 0:
             issues.append(f"the checkout is {counts} commits behind its remote")

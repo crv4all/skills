@@ -47,7 +47,8 @@ Which units form each Slice, their order and why, definition of done, confidence
 In `docs/inception/delivery-planning/`:
 
 - `delivery-planning-questions.md` (and clarifications).
-- `slice-plan.md`, starting with `## Digest`; per Slice `### Slice <n> <name>` with units (`U-n`), walking-skeleton marker, definition of done, confidence hypothesis, owner, and what the demo proves.
+- Every artifact below starts with `## Digest`; the question and clarification files do not.
+- `slice-plan.md`: per Slice `### Slice <n> <name>` with units (`U-n`), walking-skeleton marker, definition of done, confidence hypothesis, owner, and what the demo proves.
 - `team-allocation.md`: who builds which Slice.
 - `risk-and-sequencing-rationale.md`: why this order, and every departure from the graph.
 - `external-dependency-map.md`: `| Dependency | Owner | Lead time | Blocks | Fallback |`.

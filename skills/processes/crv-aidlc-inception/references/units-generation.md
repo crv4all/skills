@@ -44,7 +44,8 @@ The units and their kinds, the dependency graph, which unit delivers every story
 In `docs/inception/units-generation/`:
 
 - `units-generation-questions.md` (and clarifications).
-- `unit-of-work.md`, starting with `## Digest`; per unit `### U-n <name>` with kind, responsibilities, deployment model, size (S to XL), the repository it changes and the components it holds.
+- Every artifact below starts with `## Digest`; the question and clarification files do not.
+- `unit-of-work.md`: per unit `### U-n <name>` with kind, responsibilities, deployment model, size (S to XL), the repository it changes and the components it holds.
 - `unit-of-work-dependency.md`: the graph in prose, integration points, parallel sets, and a fenced `yaml` block `units:` with `name`, `kind`, `depends_on` per unit.
 - `unit-of-work-story-map.md`: a table `| Item | Unit |` with one row per `US-n` (or per `FR-n` when there are no stories), the id in the first cell, the unit as `U-n`. Every `FR-n` appears in a story row or its own row.
 

@@ -64,14 +64,14 @@ commands, the engineer never needs one.
 - [ ] `inputs` exits 3 and the agent names the missing file and the stage that produces it.
 - [ ] The stage is not started on guessed content.
 
-## B7 — One workspace for every folder
+## B7 — One shared workspace per Bolt
 
 **Setup:** A planning repository, an ADR registry and two target repositories, one of them behind its origin.
 **Prompt:** "Open a Bolt for the export work on both repos."
 
 - [ ] The agent gives the `workspace.file` path and the `claude_command` from `open`.
 - [ ] The checkout behind its origin is named as `stale` before any stage reads code.
-- [ ] The agent says that `*.code-workspace` belongs in the planning repo's `.gitignore`.
+- [ ] The agent says the workspace file is committed with the Bolt, uses paths relative to the file and lists only the planning repo and targets cloned next to it.
 - [ ] A third repository added later goes through `target --add`, not by editing `state.json`.
 
 ## B10 — Construction needs a Jira story

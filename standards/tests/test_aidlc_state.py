@@ -90,13 +90,37 @@ def verdict_doc(line: str = "Verdict: pass") -> str:
     return f"{line}\n\n" + digest()
 
 
-def reach_produced(p: Bolt, stage: str = "requirements-analysis") -> None:
-    """Take the early stages out of the way so ``stage`` is the one in play."""
+def force_produced(p: Bolt, stage: str) -> None:
+    """Set a stage to `produced` without its files. `step --to produced` refuses a stage with
+    missing files, so a test of what the gate does with them starts from the state an older run
+    left behind."""
+    state = p.state
+    state["stages"][stage]["step"] = "produced"
+    (p.path / "state.json").write_text(json.dumps(state), encoding="utf-8")
+
+
+def reach_produced(p: Bolt, stage: str = "requirements-analysis", files: bool = False) -> None:
+    """Take the early stages out of the way so ``stage`` is the one in play. With ``files``
+    the stage's files are written and the step is really run (requirements analysis only)."""
     for name in ("workspace-detection",):
         assert p.run("gate", "--stage", name, "--approve", "--by", "Boss")[0] == 0
     for name in ("document-knowledge", "reverse-engineering", "hla", "tdd"):
         p.run("decide", "--stage", name, "--decision", "skip", "--reason", "test")
-    assert p.run("step", "--stage", stage, "--to", "produced")[0] == 0
+    if files:
+        ra_files(p)
+        assert p.run("step", "--stage", stage, "--to", "produced")[0] == 0
+    else:
+        force_produced(p, stage)
+
+
+def cg_files(p: Bolt, unit: str = "u1") -> None:
+    """The files Code Generation of ``unit`` gates on."""
+    cg = f"docs/construction/{unit}/code-generation/"
+    for name in ("code-generation-plan.md", "unit-test-instructions.md"):
+        p.write(cg + name, digest())
+    p.write(cg + "code-summary.md", verdict_doc())
+    p.write(cg + "source-manifest.json", "{}")
+    p.write(cg + "traceability.json", "{}")
 
 
 def ra_files(p: Bolt, questions: str = QUESTIONS, doc: str = "") -> None:
@@ -401,7 +425,7 @@ def test_gate_refuses_a_missing_repo_artifact_per_target(tmp_path: Path) -> None
     )
     p.run("gate", "--stage", "workspace-detection", "--approve", "--by", "B")
     p.run("decide", "--stage", "document-knowledge", "--decision", "skip", "--reason", "none")
-    p.run("step", "--stage", "reverse-engineering", "--to", "produced")
+    force_produced(p, "reverse-engineering")
     code, data, _ = p.run("gate", "--stage", "reverse-engineering", "--approve", "--by", "B")
     assert code == 1 and data["findings"][0]["path"] == "root:codekb/svc/overview.md"
 
@@ -706,18 +730,18 @@ def test_operation_stages_work_with_every_command(bolt: Bolt) -> None:
     assert "Operation:" in bolt.run("status", "--format", "text")[2]
 
 
-def test_gate_refuses_an_operation_stage_with_a_missing_artifact(bolt: Bolt) -> None:
+def test_step_refuses_an_operation_stage_with_a_missing_artifact(bolt: Bolt) -> None:
     load_one_slice(bolt)
     stage = "deployment-pipeline"
     base = "docs/slices/s1/deployment-pipeline/"
     bolt.write(base + "release-plan.md", digest())
     bolt.write(base + "deployment-pipeline-questions.md", QUESTIONS)
     assert bolt.run("decide", "--stage", stage, "--decision", "execute", "--reason", "x")[0] == 0
-    assert bolt.run("step", "--stage", stage, "--to", "produced")[0] == 0
+    code, data, _ = bolt.run("step", "--stage", stage, "--to", "produced")
+    assert code == 1 and any("runbook.md" in json.dumps(f) for f in data["findings"])
+    assert slice_stages(bolt)[stage]["step"] == "todo"
     code, data, _ = bolt.run("gate", "--stage", stage, "--approve", "--by", "Boss")
-    assert code == 1
-    assert any("runbook.md" in json.dumps(f) for f in data["findings"])
-    assert slice_stages(bolt)[stage]["step"] == "produced"
+    assert code == 1 and "wrong-step" in [f["code"] for f in data["findings"]]
 
 
 def old_state(bolt: Bolt, slices: list[str], progress: bool) -> None:
@@ -830,6 +854,7 @@ def test_construction_is_refused_without_a_story(bugfix: Bolt) -> None:
 
 
 def test_construction_proceeds_after_a_story_or_with_jira_off(bugfix: Bolt) -> None:
+    cg_files(bugfix)
     args = ("step", "--stage", "code-generation", "--unit", "u1", "--to", "produced")
     assert bugfix.run(*args)[0] == 1
     assert bugfix.run("jira", "--unit", "u1", "--story", "ABC-2")[0] == 0
@@ -837,6 +862,7 @@ def test_construction_proceeds_after_a_story_or_with_jira_off(bugfix: Bolt) -> N
 
 
 def test_construction_proceeds_with_jira_off(bugfix: Bolt) -> None:
+    cg_files(bugfix)
     bugfix.run("jira", "--off", "--reason", "no ticket system")
     code = bugfix.run("step", "--stage", "code-generation", "--unit", "u1", "--to", "produced")[0]
     assert code == 0
@@ -861,6 +887,7 @@ def test_close_other_statuses_ignore_open_stories(bugfix: Bolt) -> None:
 
 def test_a_state_without_jira_keys_keeps_working(bugfix: Bolt) -> None:
     state = bugfix.state
+    cg_files(bugfix)
     del state["jira"]
     for unit in state["units"]:
         del unit["story"]
@@ -1036,8 +1063,7 @@ def test_next_mine_lists_only_the_actors_units(bolt: Bolt, monkeypatch: pytest.M
 
 def test_a_changed_input_is_reported_by_the_gate_and_never_refuses(bolt: Bolt) -> None:
     bolt.write("knowledge/_digest.md", digest())
-    reach_produced(bolt)
-    ra_files(bolt)
+    reach_produced(bolt, files=True)
     stage = "requirements-analysis"
     files = bolt.state["stages"][stage]["relied_on"]["files"]
     assert len(files["knowledge/_digest.md"]) == 16 and files["architecture/tdd.md"] is None
@@ -1054,8 +1080,7 @@ def test_a_changed_input_is_reported_by_the_gate_and_never_refuses(bolt: Bolt) -
 def test_a_bolt_level_record_without_a_baseline_is_silent_and_still_passes(bolt: Bolt) -> None:
     """Stages that ran before baselines existed cannot be given one, so they say nothing."""
     bolt.write("knowledge/_digest.md", digest())
-    reach_produced(bolt)
-    ra_files(bolt)
+    reach_produced(bolt, files=True)
     state = bolt.state
     del state["stages"]["requirements-analysis"]["relied_on"]
     (bolt.path / "state.json").write_text(json.dumps(state), encoding="utf-8")
@@ -1586,3 +1611,242 @@ def test_request_changes_on_an_unfinished_unit_stage_still_works(bolt: Bolt) -> 
     code = bolt.run("gate", "--stage", "code-generation", "--unit", "u1", "--request-changes",
                     "--note", "x")[0]  # fmt: skip
     assert code == 0
+
+
+# --- assumptions at the checkpoint -------------------------------------------
+
+RA = "docs/inception/requirements-analysis/"
+ENGINEER_BULLET = "Keep the page size at 50 because the old list does. Confirmed by: the engineer."
+OTHER_BULLET = "Use UTC because every service does. Confirmed by: the platform team."
+
+
+def with_assumed(*bullets: str) -> str:
+    return digest() + "\n## Assumed\n" + "".join(f"- {b}\n" for b in bullets)
+
+
+def codes_of(data: dict[str, Any]) -> list[str]:
+    return [f["code"] for f in data["findings"]]
+
+
+def test_gate_refuses_an_assumption_the_engineer_must_confirm(bolt: Bolt) -> None:
+    reach_produced(bolt)
+    ra_files(bolt, doc=with_assumed(ENGINEER_BULLET, OTHER_BULLET))
+    code, data, _ = bolt.run("gate", "--stage", "requirements-analysis", "--approve", "--by", "B")
+    assert code == 1 and codes_of(data) == ["assumption-unconfirmed"]
+    assert data["findings"][0]["path"] == RA + "requirements.md"
+    assert "Keep the page size at 50" in data["findings"][0]["message"]
+    assert bolt.state["stages"]["requirements-analysis"]["step"] == "produced"
+
+
+@pytest.mark.parametrize("who", ["the engineer", "The Engineer", "engineer", "the owner", "OWNER"])
+def test_gate_reads_the_engineer_and_owner_in_any_case(bolt: Bolt, who: str) -> None:
+    reach_produced(bolt)
+    ra_files(bolt, doc=with_assumed(f"Use UTC because it is the norm. Confirmed by: {who}."))
+    code, data, _ = bolt.run("gate", "--stage", "requirements-analysis", "--approve", "--by", "B")
+    assert code == 1 and codes_of(data) == ["assumption-unconfirmed"]
+
+
+def test_a_confirmer_that_only_starts_like_engineer_is_not_the_engineer(bolt: Bolt) -> None:
+    reach_produced(bolt)
+    ra_files(bolt, doc=with_assumed("Use UTC because it is the norm. Confirmed by: engineering."))
+    code, data, _ = bolt.run("gate", "--stage", "requirements-analysis", "--approve", "--by", "B")
+    assert code == 0, data
+
+
+def test_gate_passes_an_engineer_assumption_with_a_note_and_lists_them_all(bolt: Bolt) -> None:
+    reach_produced(bolt)
+    ra_files(bolt, doc=with_assumed(ENGINEER_BULLET, OTHER_BULLET))
+    code, data, _ = bolt.run(
+        "gate", "--stage", "requirements-analysis", "--approve", "--by", "B",
+        "--note", "page size 50 is fine",
+    )  # fmt: skip
+    assert code == 0, data
+    assert data["assumed_count"] == 2
+    assert data["assumed"][1] == {
+        "path": RA + "requirements.md",
+        "text": OTHER_BULLET,
+        "confirmed_by": "the platform team",
+    }
+    assert data["assumed"][0]["confirmed_by"] == "the engineer"
+    assert "page size 50 is fine" in bolt.log_lines()[-1]
+
+
+def test_gate_passes_assumptions_others_confirm_without_a_note(bolt: Bolt) -> None:
+    reach_produced(bolt)
+    ra_files(bolt, doc=with_assumed(OTHER_BULLET))
+    code, data, _ = bolt.run("gate", "--stage", "requirements-analysis", "--approve", "--by", "B")
+    assert code == 0 and data["assumed_count"] == 1
+
+
+def test_gate_with_no_assumptions_reports_none(bolt: Bolt) -> None:
+    reach_produced(bolt)
+    ra_files(bolt)
+    code, data, _ = bolt.run("gate", "--stage", "requirements-analysis", "--approve", "--by", "B")
+    assert code == 0 and data["assumed"] == [] and data["assumed_count"] == 0
+
+
+def test_gate_refuses_an_assumption_without_a_confirmer(bolt: Bolt) -> None:
+    reach_produced(bolt)
+    ra_files(bolt, doc=with_assumed("Use UTC because every service does."))
+    code, data, _ = bolt.run(
+        "gate", "--stage", "requirements-analysis", "--approve", "--by", "B", "--note", "ok"
+    )
+    assert code == 1 and codes_of(data) == ["assumption-no-confirmer"]  # a note does not cover it
+
+
+def test_gate_reads_assumptions_in_the_question_file_and_cuts_long_text(bolt: Bolt) -> None:
+    reach_produced(bolt)
+    long_bullet = "Pick " + "x" * 300 + " because it is cheap. Confirmed by: the engineer."
+    ra_files(bolt, questions=QUESTIONS + "\n## Assumed\n- " + long_bullet + "\n")
+    code, data, _ = bolt.run("gate", "--stage", "requirements-analysis", "--approve", "--by", "B")
+    assert code == 1 and codes_of(data) == ["assumption-unconfirmed"]
+    finding = data["findings"][0]
+    assert finding["path"] == RA + "requirements-analysis-questions.md"
+    assert "x" * 100 in finding["message"] and "cheap" not in finding["message"]
+
+
+def test_gate_does_not_read_assumptions_in_a_file_the_stage_does_not_list(bolt: Bolt) -> None:
+    reach_produced(bolt)
+    ra_files(bolt)
+    bolt.write("notes.md", with_assumed(ENGINEER_BULLET))
+    assert bolt.run("gate", "--stage", "requirements-analysis", "--approve", "--by", "B")[0] == 0
+
+
+# --- step --to produced ------------------------------------------------------
+
+
+def test_step_to_produced_refuses_a_missing_artifact(bolt: Bolt) -> None:
+    bolt.run("gate", "--stage", "workspace-detection", "--approve", "--by", "B")
+    for name in ("document-knowledge", "reverse-engineering", "hla", "tdd"):
+        bolt.run("decide", "--stage", name, "--decision", "skip", "--reason", "test")
+    code, data, _ = bolt.run("step", "--stage", "requirements-analysis", "--to", "produced")
+    assert code == 1 and set(codes_of(data)) == {"artifact-missing"}
+    assert RA + "requirements.md" in [f["path"] for f in data["findings"]]
+    assert bolt.state["stages"]["requirements-analysis"]["step"] == "todo"
+
+
+def test_step_to_produced_refuses_a_missing_or_long_digest(bolt: Bolt) -> None:
+    bolt.run("gate", "--stage", "workspace-detection", "--approve", "--by", "B")
+    for name in ("document-knowledge", "reverse-engineering", "hla", "tdd"):
+        bolt.run("decide", "--stage", name, "--decision", "skip", "--reason", "test")
+    ra_files(bolt, doc="# Title\nNo digest.\n")
+    code, data, _ = bolt.run("step", "--stage", "requirements-analysis", "--to", "produced")
+    assert code == 1 and codes_of(data) == ["digest-missing"]
+    ra_files(bolt, doc=digest(11))
+    code, data, _ = bolt.run("step", "--stage", "requirements-analysis", "--to", "produced")
+    assert code == 1 and codes_of(data) == ["digest-too-long"]
+    assert bolt.state["stages"]["requirements-analysis"]["step"] == "todo"
+
+
+def test_step_to_produced_refuses_assumptions_without_confirmer_or_reason(bolt: Bolt) -> None:
+    bolt.run("gate", "--stage", "workspace-detection", "--approve", "--by", "B")
+    for name in ("document-knowledge", "reverse-engineering", "hla", "tdd"):
+        bolt.run("decide", "--stage", name, "--decision", "skip", "--reason", "test")
+    ra_files(
+        bolt, doc=with_assumed("Use UTC. Confirmed by: Ana.", "Use UTC because it is the norm.")
+    )
+    code, data, _ = bolt.run("step", "--stage", "requirements-analysis", "--to", "produced")
+    assert code == 1 and codes_of(data) == ["assumed-no-reason", "assumption-no-confirmer"]
+    ra_files(bolt, doc=with_assumed(ENGINEER_BULLET))
+    # who confirms is the gate's business: the producing agent can finish its step
+    assert bolt.run("step", "--stage", "requirements-analysis", "--to", "produced")[0] == 0
+
+
+# --- parked Bolts ------------------------------------------------------------
+
+
+def test_next_on_a_parked_bolt_returns_the_note_and_does_not_route(bolt: Bolt) -> None:
+    bolt.run("park", "--note", "waiting for the security review")
+    for args in ((), ("--unit", "u1"), ("--mine",)):
+        code, data, _ = bolt.run("next", *args)
+        assert code == 0 and data["action"] == "parked", args
+        assert data["parked"]["note"] == "waiting for the security review"
+        assert "stage" not in data and "unpark" in data["message"]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("step", "--stage", "requirements-analysis", "--to", "asked"),
+        ("decide", "--stage", "hla", "--decision", "skip", "--reason", "x"),
+        ("gate", "--stage", "workspace-detection", "--approve", "--by", "B"),
+        ("gate", "--stage", "workspace-detection", "--request-changes", "--note", "x"),
+    ],
+)
+def test_a_parked_bolt_refuses_step_decide_and_gate(bolt: Bolt, args: tuple[str, ...]) -> None:
+    bolt.run("park", "--note", "waiting for the security review")
+    before = bolt.state
+    code, data, _ = bolt.run(*args)
+    assert code == 1 and "waiting for the security review" in data["error"]
+    assert "unpark" in data["error"]
+    assert bolt.state == before
+
+
+def test_a_parked_bolt_still_answers_status_sync_context_park_and_unpark(bolt: Bolt) -> None:
+    bolt.run("park", "--note", "n1")
+    assert bolt.run("status")[0] == 0
+    assert bolt.run("sync")[0] == 0
+    assert bolt.run("context", "--stage", "requirements-analysis")[0] in (0, 2)
+    assert bolt.run("park", "--note", "n2")[0] == 0
+    assert bolt.run("unpark")[0] == 0
+    code, data, _ = bolt.run("next")
+    assert code == 0 and data.get("action") != "parked"
+    assert bolt.run("gate", "--stage", "workspace-detection", "--approve", "--by", "B")[0] == 0
+
+
+def test_parked_status_and_overview_show_full_handover_and_do_not_advertise_construction(
+    bolt: Bolt,
+) -> None:
+    skip_inception(bolt)
+    load_units(bolt, [{"id": "u1"}])
+    tail = "Construction stages are not run in this Bolt. Open items: OI-1, OI-2."
+    note = ("Frame handover context covering every contract and slice. " * 7) + tail
+    assert len(note) > 400
+    assert bolt.run("park", "--note", note)[0] == 0
+
+    code, data, _ = bolt.run("status")
+    assert code == 0
+    assert data["action"] == "parked"
+    assert data["next_action"] == "parked (unpark to resume)"
+    assert data["parked"]["note"] == note
+
+    code, _, text = bolt.run("status", "--format", "text")
+    assert code == 0
+    assert "Current: functional-design [u1], step todo (parked)" in text
+    assert "Next: parked (unpark to resume)" in text
+    assert "Next: decide: functional-design" not in text
+    assert "  u1 | - | functional-design (parked)" in text
+    assert "functional-design decide" not in text
+    assert f"Parked: {note}" in text
+    assert tail in text
+
+    ov_json = subprocess.run(
+        [sys.executable, str(SCRIPT), "overview", "--root", str(bolt.root)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    row = json.loads(ov_json.stdout)["bolts"][0]
+    assert row["next"] == "parked (unpark to resume)"
+    assert row["units"][0]["next"] == "functional-design (parked)"
+    assert row["parked"]["note"] == note
+
+    ov_text = subprocess.run(
+        [sys.executable, str(SCRIPT), "overview", "--root", str(bolt.root), "--format", "text"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert "  next: parked (unpark to resume)" in ov_text
+    assert f"  parked: {note}" in ov_text
+    assert "  next: decide: functional-design" not in ov_text
+    assert "  unit u1 | - | functional-design (parked)" in ov_text
+
+    assert bolt.run("unpark")[0] == 0
+    _, resumed, _ = bolt.run("status")
+    assert resumed["action"] == "decide"
+    assert "functional-design [u1]" in resumed["next_action"]
+    _, _, resumed_text = bolt.run("status", "--format", "text")
+    assert "Next: decide: functional-design [u1]" in resumed_text
+    assert "  u1 | - | functional-design decide" in resumed_text
+    assert "Parked:" not in resumed_text

@@ -61,7 +61,7 @@
       "pattern": "^[a-z0-9][a-z0-9-]*$"
     },
     "hla_link": {
-      "description": "Path to the accepted HLA, relative to this file.",
+      "description": "Path to the HLA, relative to this file.",
       "type": "string",
       "pattern": "\\S"
     },

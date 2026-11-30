@@ -4,6 +4,9 @@
 Run it with ``python3 onboard.py`` (Windows: ``py onboard.py``). It is safe to run
 again: a second run is the way to update everything.
 
+The skills checkout follows the latest release tag (v<major>.<minor>.<patch>), detached;
+a checkout with local changes or on a branch other than main is left where it is.
+
 It never installs software for you, never prints a private key or a passphrase,
 and talks to git only over SSH. The one exception is reading the public skills
 repository anonymously over https when you have no GitHub SSH access.
@@ -25,6 +28,7 @@ import contextlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -40,7 +44,7 @@ AZURE_SSH_HOST = "ssh.dev.azure.com"
 KEYS_URL = "https://dev.azure.com/crv4all/_usersSettings/keys"
 ADR_REGISTRY_URL = "git@ssh.dev.azure.com:v3/crv4all/Cloudforce%20Team%20Data/adr-registry"
 #: Override with the CRV_PLANNING_REPO_URL variable or the --planning-url flag.
-PLANNING_REPO_URL = "git@ssh.dev.azure.com:v3/crv4all/DevOps/ai-dlc-monorepo"
+PLANNING_REPO_URL = "git@ssh.dev.azure.com:v3/crv4all/DevOps/ai-dlc-spine"
 SKILLS_SSH_URL = "git@github.com:crv4all/skills.git"
 SKILLS_HTTPS_URL = "https://github.com/crv4all/skills.git"
 KEY_NAME = "id_rsa_crv_azure"
@@ -592,7 +596,61 @@ def step_repos(
     return registry, planning, skills
 
 
+RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+
+
+def newest_release(tags: list[str]) -> Optional[str]:
+    """The highest ``v<major>.<minor>.<patch>`` tag. Other tags (aidlc-pilot-1) are ignored."""
+    found = [(tuple(int(n) for n in m.groups()), t) for t in tags if (m := RELEASE_TAG.match(t))]
+    return max(found)[1] if found else None
+
+
+def follow_release(opts: Options, path: Path) -> Optional[tuple[str, str]]:
+    """Move the skills checkout to the newest release tag, detached.
+
+    Returns (status, detail), or None when there is nothing to say: --check, no release
+    exists yet (the checkout stays on main), or the tags could not be read. A contributor's
+    checkout is never moved: uncommitted changes, or a branch other than main, are left alone.
+    """
+    if opts.check:
+        return None
+    if git(path, "fetch", "--quiet", "--tags", timeout=300, batch=opts.yes)[0] != 0:
+        return None
+    latest = newest_release(git(path, "tag", "--list", "v*")[1].split())
+    if latest is None:
+        return None
+    branch = git(path, "rev-parse", "--abbrev-ref", "HEAD")[1]
+    on_release = False
+    if branch == "HEAD":  # detached: only a release checkout may be moved
+        here = git(path, "describe", "--tags", "--exact-match", "HEAD")[1]
+        on_release = bool(RELEASE_TAG.match(here))
+        if here == latest:
+            return OK, f"at release {latest}"
+        if not on_release:
+            return OK, "detached at a commit that is not a release, left as it is"
+    elif branch != "main":
+        return OK, f"on branch {branch}, left as it is (latest release {latest})"
+    if git(path, "status", "--porcelain")[1]:
+        return OK, f"has local changes, left as it is (latest release {latest})"
+    code, text = git(path, "checkout", "--quiet", "--detach", f"refs/tags/{latest}")
+    if code != 0:
+        return ACTION, f"could not check out {latest} ({last_line(text)})"
+    return FIXED, f"moved to release {latest}"
+
+
 def skills_repo(opts: Options, path: Path) -> tuple[str, str]:
+    status, detail = _skills_clone_or_update(opts, path)
+    if status == ACTION:
+        return status, detail
+    release = follow_release(opts, path)
+    if release is None:
+        return status, detail
+    order = (OK, FIXED, ACTION)
+    worst = max((status, release[0]), key=order.index)
+    return worst, f"{detail}; {release[1]}"
+
+
+def _skills_clone_or_update(opts: Options, path: Path) -> tuple[str, str]:
     if (path / ".git").exists():
         return clone_or_update("skills", SKILLS_SSH_URL, path, opts, "the AI-DLC process owner")
     if github_ssh_works():

@@ -10,8 +10,40 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-11-29
+
 ### Fixed
 
+- **The Bolt workspace file is shared and opens on every machine.** It held absolute
+  paths, the ADR registry and per-machine extra folders, and the skill told people to
+  gitignore it, so it worked only for whoever generated it. It is now committed with the
+  Bolt and lists only the planning repo and the targets, each cloned next to the planning
+  repo, with paths relative to the file; a person's `settings` survive a rewrite. A
+  target kept elsewhere is reported (`next_to_planning: false`), and `workspace --extra`
+  folders go only into this machine's `claude_command`. A planning repo that ignores
+  `*.code-workspace` needs that line removed.
+- **TDD validation no longer rejects existing TDD decision ids after the HLA grows.**
+  `validate_doc.py --kind tdd` now checks TDD `Design decisions` ids for collisions
+  against ids actually declared in the linked HLA's `Design decisions` table and
+  `hla-decisions.md`, rather than requiring every TDD id to exceed the highest `D<n>`
+  mentioned anywhere in HLA prose or later HLA records. Real collisions, duplicate ids,
+  and non-ascending order inside the TDD still fail validation.
+- **Resuming a parked Bolt shows the full handover note and does not advertise
+  Construction as next.** `aidlc_state.py status` and `overview` now report
+  `parked (unpark to resume)` (and JSON `action: "parked"` in `status`) instead of
+  presenting the underlying Construction stage as `Next:`, mark `Current:` and every Unit
+  line as `(parked)` with the stage it stands at, and render the full normalized `Parked:`
+  handover note without truncating at 300 characters.
+- **Stale pre-checkpoint wording removed from repository entry tables and references.**
+  Updated `README.md`, `skills/processes/README.md`, `crv-aidlc-hla/SKILL.md`,
+  `crv-aidlc-tdd/assets/tdd-template.md`, `tdd-header.schema.json`,
+  `crv-aidlc-tdd/references/writing.md`, and
+  `crv-aidlc-inception/references/requirements-analysis.md` to match checkpoints,
+  concern contributions, per-Slice releases, and non-blocking HLA review.
+- **The Inception references no longer say some artifacts need no Digest.** `user-stories`,
+  `units-generation` and `delivery-planning` named a Digest for one file only, while the stage
+  catalogue lists every artifact without `no_digest`, so the gate refused what the reference
+  allowed.
 - **The Python 3.9 floor job runs on Ubuntu 24.04.** `ubuntu-latest` is now 26.04,
   and the published CPython 3.9 builds stop at 24.04, so the job failed while
   installing Python and never ran a script. The other jobs stay on `ubuntu-latest`;
@@ -105,6 +137,24 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   must match a whole container name (trimmed, case-folded) rather than part of one.
 
 ### Changed
+
+- **The planning repository is `ai-dlc-spine`.** `onboard.py` clones
+  `crv4all/DevOps/ai-dlc-spine` by default (it was `ai-dlc-monorepo`), so the checkout
+  folder is `ai-dlc-spine` too. `--planning-url` still overrides it.
+- **Assumptions are shown to the engineer at the checkpoint.** Every bullet under `## Assumed`
+  now ends with `Confirmed by: <who>.`; the gate refuses while one names the engineer (or the
+  owner), until the engineer's words go in `--note`, and a pass reports `assumed` and
+  `assumed_count` so the session can say how many others confirm. Without this the engineer
+  approved a stage without ever seeing the choices made for them.
+- **A parked Bolt does not route.** `next` returns the hand-over note in `parked` with action
+  `parked`; `step`, `decide` and `gate` refuse until `unpark`, so a stage cannot run against a
+  note that says to wait.
+- **`step --to produced` checks the stage's own files.** It refuses a missing artifact or digest
+  and an assumption without `because` or `Confirmed by:`, so the agent that wrote the files fixes
+  them instead of finding out at the gate.
+- **Decision ids and the stage brief have rules.** Reserve ids once per stage with the full count
+  and list an unused one as a gap; the brief handed to a stage never says how many questions to
+  ask, because standing answers belong in `docs/presets.md`.
 
 - **A stage no longer needs a question it does not have.** `gate` raised
   `questions-missing` for a stage's question file that did not exist, and the question
@@ -417,6 +467,20 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`status` calls out architecture changes.** It opens with the decisions recorded since
+  this machine last looked (the last 7 days on a first look): departures, contested and
+  cross-team ones first and marked `!`, each with who, when and which earlier decisions it
+  supersedes, replaces or amends, at most five lines. Construction records each deviation
+  from the architecture as a decision row flagged `departure`, so it reaches this list.
+- **Releases follow a version bump.** Merging a pull request that raises the version in
+  `pyproject.toml` and has a matching `## [x.y.z]` changelog section makes the `release`
+  workflow tag the commit CI tested and publish a GitHub Release with that section as its
+  notes; any other merge releases nothing. `CONTRIBUTING.md` says how to cut one.
+- **Installs follow the latest release.** `onboard.py` checks the skills checkout out at the
+  newest `v<major>.<minor>.<patch>` tag, detached, unless it has local changes or is on a
+  branch other than `main`; `install.sh` records the tag as `version=` in the stamp; the
+  readiness check C4 reports `installed v0.2.0, latest release v0.3.0` as a warning with the
+  fix `python3 onboard.py`. A stale install is never a stop.
 - **`contribution` records where an architecture contribution stands, and the team
   can see them.** `aidlc_state.py contribution --bolt B --concern C --status
   draft|proposed|merged [--note "..."]` checks that
@@ -912,5 +976,6 @@ mistake likely to recur:
 - `install.sh` counted results inside a pipeline, so the subshell's exit state
   was lost and a refused overwrite still exited `0`.
 
-[Unreleased]: https://github.com/crv4all/agent-skills/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/crv4all/skills/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/crv4all/skills/releases/tag/v0.2.0
 [0.1.0]: https://github.com/crv4all/agent-skills/releases/tag/v0.1.0

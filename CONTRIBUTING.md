@@ -86,6 +86,26 @@ table. The others rely on you, which is the reason they are written down. The
 same rule binds an agent doing the work on your behalf, so if you delegate,
 delegate this too.
 
+## Releasing
+
+A release is a git tag `v<major>.<minor>.<patch>` plus a GitHub Release, and
+installs follow the latest one. To cut one:
+
+1. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [x.y.z] — YYYY-MM-DD` and
+   put an empty `## [Unreleased]` above it. Those lines become the release notes.
+2. Set `version = "x.y.z"` in `pyproject.toml` and run `uv lock` so `uv.lock`
+   records the same version.
+3. Open a PR. Merging it releases: when `ci` passes on `main`, the `release`
+   workflow finds no tag `v<version>`, tags the commit CI tested and publishes the
+   Release. It fails, rather than tagging without notes, if the changelog has no
+   section for the version. Any merge that does not change the version releases
+   nothing.
+
+Patch is a fix or a wording change that alters no behaviour anyone relies on.
+Minor adds behaviour or a skill without breaking a Bolt in flight. Major changes
+a contract: a state-file format, a script's JSON output, or a rule a planning
+repository was written against.
+
 ## What review looks for
 
 - **Does the description trigger?** Show it alone to someone who has not read

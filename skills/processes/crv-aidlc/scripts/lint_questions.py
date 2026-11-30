@@ -51,7 +51,8 @@ findings (exit 1): no-context, too-few-options, too-many-options,
   no-other-option, no-recommendation, no-recommendation-reason, no-answer-line,
   empty-answer, answer-not-offered, other-without-text, multiple-letters,
   answer-rewritten (a formatter turned the answer line into a link), should-not-ask and
-  class-unknown (the optional `Class:` line), assumed-no-reason (a bullet under ## Assumed)
+  class-unknown (the optional `Class:` line), assumed-no-reason and assumption-no-confirmer
+  (a bullet under ## Assumed)
 presets findings (exit 1): preset-field-missing, preset-field-empty, preset-duplicate-id,
   preset-unknown-stage, preset-bad-date, preset-unknown-id (cited in a question file)
 warnings (never change the exit code): vague-answer
@@ -77,6 +78,7 @@ CLASSES_DECIDED = ("reversible", "trivial")
 ASSUMED_HEADING = re.compile(r"^##\s+Assumed\b", re.IGNORECASE)
 BULLET = re.compile(r"^\s*[-*]\s+(.*)$")
 BECAUSE = re.compile(r"\bbecause\b", re.IGNORECASE)
+CONFIRMED_BY = re.compile(r"Confirmed by:\s*\S", re.IGNORECASE)
 ANSWER = re.compile(r"^\s*(?:Answer|\[Answer\])\s*:\s*(.*)$")
 REWRITTEN = re.compile(r"^\s*\[Answer\]\(")
 LAYER = re.compile(r"^##\s+Layer\b")
@@ -306,7 +308,8 @@ def lint_text(text: str, allow_open: bool = False) -> dict[str, Any]:
 
 
 def assumed_findings(lines: list[str]) -> list[dict[str, Any]]:
-    """Each bullet under ``## Assumed`` is a choice taken without asking; it needs a reason."""
+    """Each bullet under ``## Assumed`` is a choice taken without asking; it needs a reason
+    and the person who confirms it."""
     found: list[dict[str, Any]] = []
     inside = False
     for number, text in enumerate(lines, start=1):
@@ -321,6 +324,15 @@ def assumed_findings(lines: list[str]) -> list[dict[str, Any]]:
                     "-",
                     number,
                     "an assumed choice needs its reason: say `because ...`.",
+                )
+            )
+        if bullet and not CONFIRMED_BY.search(bullet.group(1)):
+            found.append(
+                finding(
+                    "assumption-no-confirmer",
+                    "-",
+                    number,
+                    "an assumed choice ends with `Confirmed by: <who>.`",
                 )
             )
     return found

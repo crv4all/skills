@@ -1,7 +1,8 @@
 """``aidlc_state.py workspace`` and ``target``: one place to open every folder of a bolt.
 
-A bolt's work spans the planning repository, the ADR registry and several
-target repositories, and a stale checkout read by a stage goes unnoticed. These
+A bolt's work spans the planning repository and several target repositories
+cloned next to it, and a stale checkout read by a stage goes unnoticed. The
+workspace file is committed, so it holds relative paths and shared folders only. These
 tests build real throwaway git repositories with an origin, because "behind
 origin" is a statement about git refs.
 """
@@ -108,7 +109,7 @@ def world(tmp_path: Path) -> dict[str, Path]:
 # --- the workspace file ------------------------------------------------------
 
 
-def test_open_writes_the_workspace_file_in_order(world: dict[str, Path]) -> None:
+def test_open_writes_a_shared_relative_workspace(world: dict[str, Path]) -> None:
     bolt, data = open_bolt(
         world["root"],
         "--target",
@@ -118,15 +119,32 @@ def test_open_writes_the_workspace_file_in_order(world: dict[str, Path]) -> None
     )
     file = bolt / "2026-01-05-demo.code-workspace"
     assert data["workspace"]["file"] == str(file.resolve())
-    folders = json.loads(file.read_text(encoding="utf-8"))["folders"]
-    assert [f["name"] for f in folders] == [
-        "bolt: demo",
-        "planning repo",
-        "adr registry",
-        "target: svc",
-    ]
-    assert all(Path(f["path"]).is_absolute() for f in folders)
-    assert folders[1]["path"] == str(world["root"].resolve())
+    body = json.loads(file.read_text(encoding="utf-8"))
+    # Only the planning repo and its targets, relative to the file: the same on every machine.
+    assert body == {
+        "name": "2026-01-05-demo",
+        "folders": [{"path": "../.."}, {"path": "../../../svc"}],
+        "settings": {},
+    }
+    assert all((file.parent / f["path"]).resolve().is_dir() for f in body["folders"])
+    assert str(world["base"]) not in file.read_text(encoding="utf-8")
+    assert checkout(data["workspace"], "svc")["next_to_planning"]
+
+
+def test_a_rewrite_keeps_settings_and_ignores_local_folders(world: dict[str, Path]) -> None:
+    bolt, _ = open_bolt(world["root"], "--target", f"svc={world['svc']}")
+    file = bolt / "2026-01-05-demo.code-workspace"
+    body = json.loads(file.read_text(encoding="utf-8"))
+    body["settings"] = {"files.exclude": {"tmp": True}}
+    file.write_text(json.dumps(body), encoding="utf-8")
+    docs = world["base"] / "docs"
+    docs.mkdir()
+    code, data = run("workspace", "--bolt", str(bolt), "--extra", f"docs={docs}")
+    assert code == 0
+    again = json.loads(file.read_text(encoding="utf-8"))
+    assert again["settings"] == {"files.exclude": {"tmp": True}}
+    assert [f["path"] for f in again["folders"]] == ["../..", "../../../svc"]
+    assert f'--add-dir "{docs.resolve()}"' in data["claude_command"]
 
 
 def test_claude_command_skips_only_the_planning_root(world: dict[str, Path]) -> None:
@@ -143,7 +161,7 @@ def test_out_writes_the_file_elsewhere(world: dict[str, Path]) -> None:
     out = world["base"] / "mine.code-workspace"
     code, data = run("workspace", "--bolt", str(bolt), "--out", str(out))
     assert code == 0 and data["file"] == str(out.resolve())
-    assert json.loads(out.read_text(encoding="utf-8"))["folders"][0]["name"] == "bolt: demo"
+    assert json.loads(out.read_text(encoding="utf-8"))["folders"] == [{"path": "plan"}]
     missing = world["base"] / "nope" / "x.code-workspace"
     assert run("workspace", "--bolt", str(bolt), "--out", str(missing))[0] == 3
 
@@ -158,7 +176,8 @@ def test_extras_are_kept_and_removed(world: dict[str, Path]) -> None:
     assert local_extras(world["root"]) == [{"name": "docs", "path": str(docs.resolve())}]
     assert "| workspace |" in log_lines(bolt)[-1]
     code, data = run("workspace", "--bolt", p)
-    assert code == 0 and data["folders"][-1] == {"name": "docs", "path": str(docs.resolve())}
+    assert code == 0 and data["folders"] == [{"path": "../.."}]  # never in the shared file
+    assert f'--add-dir "{docs.resolve()}"' in data["claude_command"]
     assert data["checkouts"] == []  # an extra that is not a git repository is not a checkout
     assert run("workspace", "--bolt", p, "--extra", "docs=")[0] == 0
     assert local_extras(world["root"]) == []
@@ -260,7 +279,7 @@ def test_target_add_classifies_and_turns_on_reverse_engineering(world: dict[str,
     assert code == 0, data
     assert [(t["repo"], t["kind"]) for t in state(bolt)["targets"]] == [("svc", "brownfield")]
     assert state(bolt)["stages"]["reverse-engineering"]["decision"] == "execute"
-    assert [f["name"] for f in data["workspace"]["folders"]][-1] == "target: svc"
+    assert data["workspace"]["folders"][-1] == {"path": "../../../svc"}
     assert "| target |" in log_lines(bolt)[-1] and "brownfield" in log_lines(bolt)[-1]
 
 
@@ -315,6 +334,10 @@ def test_target_outside_the_siblings_lives_in_the_local_file(world: dict[str, Pa
     (meta / "_meta.json").write_text(json.dumps({"commit": head}), encoding="utf-8")
     code, data = run("codekb-status", "--bolt", str(bolt))
     assert code == 0 and data["targets"][0]["status"] == "fresh"
+    code, data = run("workspace", "--bolt", str(bolt))
+    row = checkout(data, "lib")
+    assert not row["next_to_planning"] and "clone or move it there" in row["note"]
+    assert data["folders"][-1] == {"path": "../../../lib"}  # the shared file assumes a sibling
     far.rename(far.with_name("moved"))  # an unresolvable repository is data, not a crash
     code, data = run("workspace", "--bolt", str(bolt))
     assert code == 0 and ".aidlc-local.json" in checkout(data, "lib")["note"]

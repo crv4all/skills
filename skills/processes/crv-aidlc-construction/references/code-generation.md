@@ -17,6 +17,6 @@
 
 Take the first unticked step; edit existing files in the target repo (no `_new` copies, no code in the Bolt); tick it in the same turn. If the plan is wrong, change it first.
 
-**Writes** in `docs/construction/<unit>/code-generation/`: the plan; `unit-test-instructions.md`; `code-summary.md` (files, decisions, tests not run, deviations); `source-manifest.json`; `traceability.json`. Each has a `## Digest`. `code-summary.md` holds one `Verdict:` line (see `SKILL.md`), written after the Unit's tests ran.
+**Writes** in `docs/construction/<unit>/code-generation/`: the plan; `unit-test-instructions.md`; `code-summary.md` (files, decisions, tests not run, deviations, each also a `departure` decision row); `source-manifest.json`; `traceability.json`. Each has a `## Digest`. `code-summary.md` holds one `Verdict:` line (see `SKILL.md`), written after the Unit's tests ran.
 
 **Good:** every ticked step names real files; every story has a test.

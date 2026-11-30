@@ -39,9 +39,8 @@ def presets(p: Bolt, text: str) -> None:
 
 
 def test_a_passed_bolt_level_stage_is_never_listed_as_affected(bolt: Bolt) -> None:
-    reach_produced(bolt)
     presets(bolt, "one\n")
-    ra_files(bolt)
+    reach_produced(bolt, files=True)
     assert bolt.run(*GATE)[0] == 0
     presets(bolt, "one\ntwo\n")  # a later Slice adds to a document the stage read
     status = bolt.run("status")[1]
@@ -55,9 +54,8 @@ def test_a_passed_bolt_level_stage_is_never_listed_as_affected(bolt: Bolt) -> No
 
 
 def test_an_open_bolt_level_stage_still_reports_changed_inputs(bolt: Bolt) -> None:
-    reach_produced(bolt)
     presets(bolt, "one\n")
-    ra_files(bolt)
+    reach_produced(bolt, files=True)
     assert bolt.run("context", "--stage", "requirements-analysis")[0] in (0, 2)
     presets(bolt, "one\ntwo\n")
     status = bolt.run("status")[1]

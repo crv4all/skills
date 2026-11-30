@@ -1,6 +1,6 @@
 # Requirements analysis
 
-Turns the request, the documents and the accepted HLA into requirements precise enough to design from. The HLA already fixed the architecture; this stage says what the system must do and how well, and flags anything that disagrees with the HLA.
+Turns the request, the documents and the HLA into requirements precise enough to design from. The HLA already fixed the architecture; this stage says what the system must do and how well, and flags anything that disagrees with the HLA.
 
 ## Runs when / skipped when
 

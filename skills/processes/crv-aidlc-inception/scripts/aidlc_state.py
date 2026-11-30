@@ -160,6 +160,14 @@ DECISION_RECORDS = (  # where a Bolt-level D<n> is declared
     "docs/inception/domain-design/decisions.md",
 )
 PATH_HINT = "set it in .aidlc-local.json or clone it next to the planning repo"
+CALL_OUT_FLAGS = ("departure", "contested", "cross-team")  # status lists these first, marked !
+CHANGES_WINDOW_DAYS = 7  # a machine that has never looked sees the decisions of the last week
+CHANGES_SHOWN = 5  # status is a short resume: called-out ones first, the rest is a count
+SOURCE_BY = re.compile(r"^\s*([^,;\[]+?),\s*(\d{4}-\d{2}-\d{2})")
+# "supersedes [D109]", "replaces ... of [D5] and [D61]", "amends [D81], [D82]": every id cited
+# in the clause that follows one of these words is an earlier decision this one changes.
+CHANGES_WORDS = re.compile(r"\b(?:supersed|replac|amend)\w*([^.;:|]*)", re.IGNORECASE)
+CITED_ID = re.compile(r"\[(D\d+)\]")
 
 STAGES_PATH = Path(__file__).resolve().parent.parent / "assets" / "stages.json"
 STEP_ORDER = ["todo", "asked", "analysed", "produced"]
@@ -987,9 +995,30 @@ def next_for_unit(
     return with_context(bolt, state, catalog, result)
 
 
+PARKED_NEXT = "parked (unpark to resume)"
+
+
+def parked_note(state: dict[str, Any]) -> str:
+    return " ".join(str((state.get("parked") or {}).get("note", "")).split())
+
+
+def parked_message(state: dict[str, Any]) -> str:
+    return (
+        f"the Bolt is parked: {parked_note(state)} "
+        "Show the note to the engineer; unpark only when they say to go on."
+    )
+
+
 def cmd_next(
     bolt: Path, state: dict[str, Any], catalog: list[dict[str, Any]], args: argparse.Namespace
 ) -> dict[str, Any]:
+    if state.get("parked"):  # nothing routes while the Bolt is parked
+        return {
+            "ok": True,
+            "action": "parked",
+            "parked": state["parked"],
+            "message": parked_message(state),
+        }
     if args.unit:
         return {"ok": True, **next_for_unit(bolt, state, catalog, args.unit)}
     if args.slice:
@@ -1358,8 +1387,22 @@ def extras(bolt: Path, state: dict[str, Any]) -> list[dict[str, str]]:
     return mine + [item for item in held if item["name"] not in names]
 
 
+def shared_folders(file: Path, root: Path, state: dict[str, Any]) -> list[dict[str, str]]:
+    """The committed workspace: the planning repo, then each target, relative to ``file``.
+
+    Every target is expected next to the planning repo, so the file is the same on every
+    machine. Local folders (ADR registry, extras, a checkout kept elsewhere) never go in it.
+    """
+    base = file.parent.resolve()
+    folders = [{"path": Path(os.path.relpath(root, base)).as_posix()}]
+    for target in state["targets"]:
+        near = sibling(root, target["repo"])
+        folders.append({"path": Path(os.path.relpath(near, base)).as_posix()})
+    return folders
+
+
 def workspace_folders(bolt: Path, state: dict[str, Any]) -> list[dict[str, str]]:
-    """Every folder a person works in for this bolt, in a fixed order."""
+    """Every folder this machine opens for the bolt, absolute: the terminal command's list."""
     root = planning_root(bolt)
     folders = [
         {"name": f"bolt: {DATE_PREFIX.sub('', state['id'])}", "path": str(bolt.resolve())},
@@ -1478,17 +1521,36 @@ def inspect_checkout(name: str, role: str, raw: str, fetch: bool) -> dict[str, A
 def write_workspace(
     bolt: Path, state: dict[str, Any], out: Optional[Path], fetch: bool
 ) -> dict[str, Any]:
-    """Write the multi-root workspace file and report each checkout; targets stay untouched."""
-    folders = workspace_folders(bolt, state)
+    """Write the shared multi-root workspace file and report each checkout.
+
+    The file is committed with the bolt: relative paths only, the planning repo and its
+    targets only. Targets stay untouched.
+    """
+    root = planning_root(bolt)
     file = out if out is not None else bolt / f"{state['id']}{WORKSPACE_SUFFIX}"
     if not file.parent.is_dir():
         die(EXIT_INPUT, f"{file.parent}: folder for --out does not exist.")
-    file.write_text(json.dumps({"folders": folders}, indent=2) + "\n", encoding="utf-8")
-    root = planning_root(bolt)
-    checkouts = [
-        inspect_checkout(t["repo"], "target", str(repo_dir(root, t["repo"], t.get("path"))), fetch)
-        for t in state["targets"]
-    ]
+    folders = shared_folders(file, root, state)
+    settings: Any = {}
+    if file.is_file():
+        with contextlib.suppress(json.JSONDecodeError, UnicodeDecodeError):
+            old = json.loads(file.read_text(encoding="utf-8"))
+            if isinstance(old, dict) and isinstance(old.get("settings"), dict):
+                settings = old["settings"]  # a person's settings survive a rewrite
+    body = {"name": state["id"], "folders": folders, "settings": settings}
+    file.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+    checkouts = []
+    for t in state["targets"]:
+        where = repo_dir(root, t["repo"], t.get("path"))
+        row = inspect_checkout(t["repo"], "target", str(where), fetch)
+        near = sibling(root, t["repo"])
+        row["next_to_planning"] = near.is_dir() and near.resolve() == where.resolve()
+        if row["exists"] and not row["next_to_planning"]:
+            row["note"] = (
+                f"not next to the planning repo; the shared workspace opens {near}: "
+                "clone or move it there"
+            )
+        checkouts.append(row)
     for extra in extras(bolt, state):
         row = inspect_checkout(extra["name"], "extra", extra["path"], fetch)
         if row["is_git"]:
@@ -1496,7 +1558,7 @@ def write_workspace(
     return {
         "file": str(file.resolve()),
         "folders": folders,
-        "claude_command": claude_command(folders, planning_root(bolt)),
+        "claude_command": claude_command(workspace_folders(bolt, state), root),
         "checkouts": checkouts,
         "stale": [row["name"] for row in checkouts if row["stale"]],
     }
@@ -1655,6 +1717,7 @@ def cmd_status(
     bolt: Path, state: dict[str, Any], catalog: list[dict[str, Any]], fmt: str
 ) -> dict[str, Any]:
     nxt = compute_next(state, catalog)
+    parked = bool(state.get("parked"))
     progress = phase_progress(state, catalog)
     facts = {
         "id": state["id"],
@@ -1668,8 +1731,8 @@ def cmd_status(
         "slices": len(state["slices"]),
         "current": state["current"],
         "step": nxt.get("step"),
-        "action": nxt["action"],
-        "next_action": state["next_action"],
+        "action": "parked" if parked else nxt["action"],
+        "next_action": PARKED_NEXT if parked else state["next_action"],
         "parked": state["parked"],
         "jira": jira_facts(state),
     }
@@ -1682,6 +1745,8 @@ def cmd_status(
     facts["contributions"] = contributions
     facts["context"] = changes
     facts["completed_affected"] = completed
+    arch = architecture_changes(bolt, state)
+    facts["architecture_changes"] = arch
     unverified = not_verified(state, catalog)
     facts["not_verified"] = unverified
     current_verdict = None
@@ -1699,6 +1764,9 @@ def cmd_status(
         f"Status: {state['status']} | Scope: {state['scope']} | Depth: {state['depth']}",
         f"Intent: {state['intent'][:160]}",
     ]
+    arch_lines = changes_lines(arch)
+    lines.extend(arch_lines)
+    mark_changes_seen(bolt, state, arch["highest"])  # the text is what a person reads
     for phase in PHASES:
         entry = progress[phase]
         note = f", {entry['skipped']} skipped" if entry["skipped"] else ""
@@ -1706,6 +1774,8 @@ def cmd_status(
     lines.append(f"Units: {len(state['units'])} | Slices: {len(state['slices'])}")
     for row in details:
         step = f"{row['stage']} {row['action']}" if row["stage"] else "done"
+        if parked and row["stage"]:  # the position stays, the action is not offered
+            step = f"{row['stage']} (parked)"
         if row["verification_skipped"]:
             step += " (verification skipped)"
         waits = f" | {waits_sentence(row['blocked_by'])}" if row["blocked_by"] else ""
@@ -1724,22 +1794,23 @@ def cmd_status(
     lines.append(jira_line(state))
     if git_block is not None:
         lines.append(git_status_line(git_block))
+    suffix = " (parked)" if parked else ""
     if nxt["done"]:
-        lines.append("Current: none")
+        lines.append(f"Current: none{suffix}")
     elif nxt["action"] == "units":
-        lines.append("Current: per-unit stages (see the units above)")
+        lines.append(f"Current: per-unit stages (see the units above){suffix}")
     else:
-        lines.append(f"Current: {where_text(nxt)}, step {nxt['step']}")
+        lines.append(f"Current: {where_text(nxt)}, step {nxt['step']}{suffix}")
     if current_verdict:
         lines.append(f"Verdict: {current_verdict}")
-    lines.append(f"Next: {state['next_action']}")
+    lines.append(f"Next: {PARKED_NEXT if parked else state['next_action']}")
     if state["parked"]:
-        note = str(state["parked"].get("note", "")).replace("\n", " ")
-        lines.append(f"Parked: {note[:300]}")
+        lines.append(f"Parked: {parked_note(state)}")
     return {
         "text": "\n".join(
             lines[
                 : 21
+                + len(arch_lines)
                 + len(details)
                 + sum(1 for row in details if row["context_note"])
                 + len(changes)
@@ -1904,12 +1975,13 @@ def overview_row(bolt: Path, catalog: list[dict[str, Any]]) -> dict[str, Any]:
     for unit in live_units(state):
         nxt = next_for_unit(bolt, state, catalog, unit["id"])
         open_unit = not nxt["done"]
+        doing = "(parked)" if state.get("parked") else nxt["action"]
         units.append(
             {
                 "id": unit["id"],
                 "owner": unit.get("owner"),
                 "repo": unit.get("repo"),
-                "next": f"{nxt['stage']} {nxt['action']}" if open_unit else "done",
+                "next": f"{nxt['stage']} {doing}" if open_unit else "done",
                 "blocked_by": nxt["blocked_by"],
                 "story": unit.get("story"),
                 "pr": (unit.get("story_done") or {}).get("pr"),
@@ -1934,7 +2006,10 @@ def overview_row(bolt: Path, catalog: list[dict[str, Any]]) -> dict[str, Any]:
         "status": state["status"],
         "scope": state.get("scope"),
         "owner": state.get("owner") or None,
-        "next": describe_next(compute_next(state, catalog, bolt)),
+        "next": PARKED_NEXT
+        if state.get("parked")
+        else describe_next(compute_next(state, catalog, bolt)),
+        "parked": state.get("parked"),
         "units": units,
         "slices": [slice_row(bolt, state, catalog, s["id"]) for s in state["slices"]],
         "context": changes,
@@ -1955,6 +2030,8 @@ def overview_text(rows: list[dict[str, Any]]) -> str:
         owner = f", owner {row['owner']}" if row["owner"] else ""
         lines.append(f"{row['id']} [{row['status']}] {row['title']}{owner}")
         lines.append(f"  next: {row['next']}")
+        if row.get("parked"):
+            lines.append(f"  parked: {parked_note(row)}")
         for unit in row["units"]:
             waits = f" | {waits_sentence(unit['blocked_by'])}" if unit["blocked_by"] else ""
             lines.append(f"  unit {unit['id']} | {unit['owner'] or '-'} | {unit['next']}{waits}")
@@ -2853,6 +2930,23 @@ def cmd_step(state: dict[str, Any], stage: dict[str, Any], unit: Optional[str], 
     record["step"] = to
 
 
+def cmd_step_produced_check(
+    bolt: Path, state: dict[str, Any], stage: dict[str, Any], unit: Optional[str]
+) -> None:
+    """Refuse `step --to produced` while the stage's own files fail the checks the producing
+    agent can fix: a missing artifact or digest, an assumption without `Confirmed by:` or
+    `because`. Whether the engineer confirmed an assumption is the gate's business."""
+    findings = artifact_findings(bolt, state, stage, unit)
+    findings.extend(assumption_format_findings(assumed_bullets(bolt, state, stage, unit), True))
+    if findings:
+        raise Fail(
+            EXIT_FINDINGS,
+            f"'{stage['id']}' cannot be produced yet: {len(findings)} finding(s). "
+            "Fix the files, then run it again.",
+            findings=findings,
+        )
+
+
 def as_list(value: Any) -> list[str]:
     """A stages.json field that holds one path or a list of paths."""
     if not value:
@@ -2896,23 +2990,12 @@ def digest_lines(text: str) -> Optional[int]:
     return None if found is None else len(found)
 
 
-def gate_findings(
-    bolt: Path,
-    state: dict[str, Any],
-    stage: dict[str, Any],
-    unit: Optional[str],
-    record: dict[str, Any],
+def artifact_findings(
+    bolt: Path, state: dict[str, Any], stage: dict[str, Any], unit: Optional[str]
 ) -> list[dict[str, Any]]:
+    """A listed artifact that does not exist, or has no `## Digest` or too long a one."""
     stage = bind_slice(stage, unit)
     findings: list[dict[str, Any]] = []
-    if record["decision"] != "execute":
-        findings.append(
-            {"code": "decision-not-execute", "message": f"decision is {record['decision']}"}
-        )
-    if record["step"] != "produced":
-        findings.append(
-            {"code": "wrong-step", "message": f"step is {record['step']}; it must be produced"}
-        )
     repos = brownfield_repos(state)
     units = unit_ids(state, stage, unit)
     exempt = {
@@ -2943,12 +3026,149 @@ def gate_findings(
                         "message": f"digest has {count} lines; the limit is {DIGEST_MAX_LINES}",
                     }
                 )
+    return findings
+
+
+def stage_question_files(
+    bolt: Path, state: dict[str, Any], stage: dict[str, Any], unit: Optional[str]
+) -> list[Path]:
+    stage = bind_slice(stage, unit)
+    repos = brownfield_repos(state)
+    units = unit_ids(state, stage, unit)
     questions: list[Path] = []
     for template in as_list(stage.get("questions")):
         for rel in expand(template, repos, units):
             path = locate(bolt, rel)
             if path.is_file():  # a stage with nothing to ask has no question file
                 questions.append(path)
+    return questions
+
+
+ASSUMED_H2 = re.compile(r"^##\s+Assumed\b", re.IGNORECASE)
+CONFIRMED_BY = re.compile(r"Confirmed by:\s*(.*?)\s*$", re.IGNORECASE)
+ENGINEER_CONFIRMS = re.compile(r"Confirmed by:\s*(the\s+)?(engineer|owner)\b", re.IGNORECASE)
+ASSUMED_TEXT_MAX = 200
+
+
+def assumed_in_text(text: str) -> list[str]:
+    """The bullets under ``## Assumed``, each joined with its indented continuation lines."""
+    found: list[str] = []
+    inside = False
+    for line in text.splitlines():
+        if re.match(r"^##\s", line):
+            inside = bool(ASSUMED_H2.match(line))
+        elif not inside:
+            continue
+        elif re.match(r"^\s*[-*]\s+\S", line):
+            found.append(line.strip()[1:].strip())
+        elif found and line.startswith((" ", "\t")) and line.strip():
+            found[-1] += " " + line.strip()
+    return found
+
+
+def assumed_bullets(
+    bolt: Path, state: dict[str, Any], stage: dict[str, Any], unit: Optional[str]
+) -> list[dict[str, Any]]:
+    """The `## Assumed` bullets of the stage's artifacts (the files the Digest check reads)
+    and of its question file: ``{path, text, confirmed_by}``, ``confirmed_by`` is ``None``
+    when the bullet has no `Confirmed by:`."""
+    stage = bind_slice(stage, unit)
+    repos = brownfield_repos(state)
+    units = unit_ids(state, stage, unit)
+    exempt = {
+        rel
+        for template in as_list(stage.get("no_digest"))
+        for rel in expand(template, repos, units)
+    }
+    files: list[tuple[str, Path]] = []
+    for template in stage["artifacts"]:
+        for rel in expand(template, repos, units):
+            path = locate(bolt, rel)
+            if (
+                path.is_file()
+                and path.suffix == ".md"
+                and not path.name.startswith("_")
+                and rel not in exempt
+            ):
+                files.append((rel, path))
+    files.extend(
+        (str(p.relative_to(bolt)), p) for p in stage_question_files(bolt, state, stage, unit)
+    )
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for rel, path in files:
+        if rel in seen:
+            continue
+        seen.add(rel)
+        for text in assumed_in_text(path.read_text(encoding="utf-8", errors="replace")):
+            match = CONFIRMED_BY.search(text)
+            who = match.group(1).rstrip(".").strip() if match else None
+            rows.append({"path": rel, "text": text, "confirmed_by": who or None})
+    return rows
+
+
+def assumption_format_findings(
+    rows: list[dict[str, Any]], with_reason: bool
+) -> list[dict[str, Any]]:
+    """A bullet without `Confirmed by:` (and, when asked, without `because`)."""
+    found: list[dict[str, Any]] = []
+    for row in rows:
+        cut = row["text"][:ASSUMED_TEXT_MAX]
+        if row["confirmed_by"] is None:
+            found.append(
+                {
+                    "code": "assumption-no-confirmer",
+                    "path": row["path"],
+                    "message": f"an assumption ends with `Confirmed by: <who>.`: {cut}",
+                }
+            )
+        if with_reason and not re.search(r"\bbecause\b", row["text"], re.IGNORECASE):
+            found.append(
+                {
+                    "code": "assumed-no-reason",
+                    "path": row["path"],
+                    "message": f"an assumed choice needs its reason: say `because ...`: {cut}",
+                }
+            )
+    return found
+
+
+def assumption_unconfirmed_findings(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A bullet the engineer of the Bolt must confirm before the stage passes."""
+    return [
+        {
+            "code": "assumption-unconfirmed",
+            "path": row["path"],
+            "message": "the engineer must confirm this assumption: "
+            + row["text"][:ASSUMED_TEXT_MAX],
+        }
+        for row in rows
+        if ENGINEER_CONFIRMS.search(row["text"])
+    ]
+
+
+def gate_findings(
+    bolt: Path,
+    state: dict[str, Any],
+    stage: dict[str, Any],
+    unit: Optional[str],
+    record: dict[str, Any],
+) -> list[dict[str, Any]]:
+    stage = bind_slice(stage, unit)
+    findings: list[dict[str, Any]] = []
+    if record["decision"] != "execute":
+        findings.append(
+            {"code": "decision-not-execute", "message": f"decision is {record['decision']}"}
+        )
+    if record["step"] != "produced":
+        findings.append(
+            {"code": "wrong-step", "message": f"step is {record['step']}; it must be produced"}
+        )
+    findings.extend(artifact_findings(bolt, state, stage, unit))
+    findings.extend(assumption_format_findings(assumed_bullets(bolt, state, stage, unit), False))
+    repos = brownfield_repos(state)
+    units = unit_ids(state, stage, unit)
+    questions = stage_question_files(bolt, state, stage, unit)
     # Stages that share a folder name their own clarification files; otherwise
     # every clarification file beside a question file belongs to the stage.
     clarifications: list[Path] = []
@@ -2968,6 +3188,8 @@ def gate_findings(
         for item in to_lint:
             result = lint.lint_text(item.read_text(encoding="utf-8", errors="replace"))
             for found in result["findings"]:
+                if item in questions and found["code"] == "assumption-no-confirmer":
+                    continue  # reported once, with the stage's own bullets
                 findings.append(
                     {
                         "code": "questions-" + found["code"],
@@ -3167,7 +3389,8 @@ def decision_rows(text: str) -> list[dict[str, Any]]:
         if not line.strip().startswith("|"):
             columns = None
             continue
-        cells = [re.sub(r"[*`_]", "", c).strip() for c in line.strip().strip("|").split("|")]
+        raw = [c.strip() for c in line.strip().strip("|").split("|")]
+        cells = [re.sub(r"[*`_]", "", c) for c in raw]
         if all(re.fullmatch(r":?-{3,}:?", c) for c in cells if c):
             continue
         if columns is None:
@@ -3191,6 +3414,9 @@ def decision_rows(text: str) -> list[dict[str, Any]]:
                 "flag": cell("flag"),
                 "status": cell("status"),
                 "owner": cell("owner"),
+                "area": cell("layer") or cell("section") or cell("area"),
+                "decision": cell("decision", raw),  # as written: identifiers keep their _
+                "source": cell("source"),
                 "line": number,
             }
         )
@@ -3207,6 +3433,92 @@ def highest_declared_decision(bolt: Path) -> int:
         for row in decision_rows(path.read_text(encoding="utf-8", errors="replace")):
             highest = max(highest, int(row["id"][1:]))
     return highest
+
+
+def architecture_changes(bolt: Path, state: dict[str, Any]) -> dict[str, Any]:
+    """Decisions recorded since this machine last showed them, departures called out first.
+
+    Decision ids only grow, so "since" is the highest id shown before, kept per machine in
+    ``.aidlc-local.json``. A machine that never looked gets the last week, by Source date.
+    """
+    seen = (read_local(planning_root(bolt)).get("seen") or {}).get(str(state["id"]))
+    today = dt.date.today()
+    found: dict[int, dict[str, Any]] = {}
+    for rel in DECISION_RECORDS:
+        path = bolt / rel
+        if not path.is_file():
+            continue
+        for row in decision_rows(path.read_text(encoding="utf-8", errors="replace")):
+            number = int(row["id"][1:])
+            by = SOURCE_BY.match(row["source"] or "")
+            date = by.group(2) if by else None
+            if number in found:
+                continue
+            found[number] = {
+                "id": row["id"],
+                "flag": (row["flag"] or "").strip().lower() or None,
+                "area": f"layer {row['area']}" if (row["area"] or "").isdigit() else row["area"],
+                "summary": shorten(row["decision"] or "", 80),
+                "by": by.group(1).strip() if by else None,
+                "date": date,
+                "changes": changed_ids(row["decision"] or "", row["id"]),
+                "record": rel,
+                "called_out": (row["flag"] or "").strip().lower() in CALL_OUT_FLAGS,
+            }
+    if isinstance(seen, int):
+        new = [row for number, row in found.items() if number > seen]
+        since = f"after D{seen}"
+    else:
+        cutoff = (today - dt.timedelta(days=CHANGES_WINDOW_DAYS)).isoformat()
+        new = [row for row in found.values() if row["date"] and row["date"] >= cutoff]
+        since = f"in the last {CHANGES_WINDOW_DAYS} days"
+    new.sort(key=lambda row: (not row["called_out"], int(row["id"][1:])))
+    return {"since": since, "highest": max(found, default=0), "decisions": new}
+
+
+def changed_ids(text: str, own: str) -> list[str]:
+    """Earlier decisions this decision's text says it supersedes, replaces or amends."""
+    ids = {i for clause in CHANGES_WORDS.findall(text) for i in CITED_ID.findall(clause)}
+    return sorted(ids - {own}, key=lambda i: int(i[1:]))
+
+
+def shorten(text: str, limit: int) -> str:
+    """One line of at most ``limit`` characters, cut at a word."""
+    flat = " ".join(re.sub(r"[*`]", "", text).split())
+    if len(flat) <= limit:
+        return flat
+    return flat[: limit - 1].rsplit(" ", 1)[0] + "…"
+
+
+def changes_lines(changes: dict[str, Any]) -> list[str]:
+    rows = changes["decisions"]
+    if not rows:
+        return []
+    lines = [f"Architecture changes {changes['since']} ({len(rows)}):"]
+    for row in rows[:CHANGES_SHOWN]:
+        mark = "!" if row["called_out"] else " "
+        flag = f" {row['flag']}" if row["flag"] and row["flag"] != "-" else ""
+        area = f" [{row['area']}]" if row["area"] else ""
+        who = ", ".join(part for part in (row["by"], row["date"]) if part)
+        tail = f" | changes {', '.join(row['changes'])}" if row["changes"] else ""
+        lines.append(f"  {mark} {row['id']}{flag}{area}: {row['summary']} | {who or '-'}{tail}")
+    if len(rows) > CHANGES_SHOWN:
+        records = sorted({row["record"] for row in rows})
+        more = len(rows) - CHANGES_SHOWN
+        lines.append(f"    and {more} more in {', '.join(records)}")
+    return lines
+
+
+def mark_changes_seen(bolt: Path, state: dict[str, Any], highest: int) -> None:
+    """Remember on this machine that status showed every decision up to ``highest``."""
+    root = planning_root(bolt)
+    local = read_local(root)
+    held = local.get("seen")
+    seen: dict[str, Any] = held if isinstance(held, dict) else {}
+    if highest and seen.get(str(state["id"])) != highest:
+        seen[str(state["id"])] = highest
+        local["seen"] = seen
+        write_local(root, local)
 
 
 def decision_status_findings(
@@ -3292,6 +3604,9 @@ def cmd_gate(
     findings.extend(decision_status_findings(bolt, state, stage, unit))
     verdict, verdict_found = stage_verdict(bolt, state, stage, unit)
     findings.extend(verdict_found)
+    assumed = assumed_bullets(bolt, state, stage, unit)
+    if not note:  # the engineer's words in --note confirm what names them, as for not-run
+        findings.extend(assumption_unconfirmed_findings(assumed))
     if verdict == "not-run" and not note:
         findings.append(
             {
@@ -3347,6 +3662,8 @@ def cmd_gate(
         result["review"] = review
     if verdict:
         result["verdict"] = verdict
+    result["assumed"] = assumed
+    result["assumed_count"] = len(assumed)
     if warnings:
         result["warnings"] = warnings
     return result
@@ -5036,12 +5353,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     add("codekb-status", "Is each target's shared code knowledge fresh, stale or missing.")
 
-    sp = add("workspace", "Write the multi-root workspace file and report each checkout.")
+    sp = add(
+        "workspace", "Write the shared workspace file (relative paths) and report each checkout."
+    )
     sp.add_argument(
         "--extra",
         action="append",
         metavar="name=path",
-        help="Extra folder, kept in .aidlc-local.json; repeatable. name= with no path removes it.",
+        help="Extra folder for this machine's claude command only, never the shared workspace; "
+        "kept in .aidlc-local.json; repeatable. name= with no path removes it.",
     )
     sp.add_argument(
         "--fetch",
@@ -5467,6 +5787,11 @@ def run_command(args: argparse.Namespace) -> dict[str, Any]:
     if cmd == "context":
         return cmd_context(bolt, state, catalog, args)
     if cmd in {"decide", "step", "gate"}:
+        if state.get("parked"):
+            raise Fail(
+                EXIT_FINDINGS,
+                parked_message(state),
+            )
         stage = stage_def(catalog, args.stage)
         key = scope_key(state, stage, args.unit, args.slice)
         if cmd == "gate":
@@ -5479,6 +5804,8 @@ def run_command(args: argparse.Namespace) -> dict[str, Any]:
             event, note = "decide", f"{args.decision}: {args.reason}"
         else:
             cmd_step(state, stage, key, args.to)
+            if args.to == "produced":
+                cmd_step_produced_check(bolt, state, stage, key)
             if args.to == "produced":  # tell what moved before the baseline takes it in
                 changed_since = context_report(bolt, state, catalog, stage, key)
                 changed_since.pop("baseline", None)

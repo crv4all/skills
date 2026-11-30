@@ -34,11 +34,14 @@ produces a named deliverable that can be checked against a contract.
 
 | Skill | Purpose |
 | --- | --- |
-| [`crv-aidlc`](crv-aidlc/SKILL.md) | Open, resume, route and close a Bolt, with approval gates enforced by script |
-| [`crv-aidlc-hla`](crv-aidlc-hla/SKILL.md) | Write and sign off the high-level architecture of a Bolt in three question rounds |
-| [`crv-aidlc-tdd`](crv-aidlc-tdd/SKILL.md) | Decide whether a technical design document is needed, then write it from the accepted HLA |
+| [`crv-aidlc`](crv-aidlc/SKILL.md) | Open, resume, route and close a Bolt, with technical checkpoints and Slice tracking run by script |
+| [`crv-aidlc-hla`](crv-aidlc-hla/SKILL.md) | Write and evolve the shared high-level architecture of a Bolt through concern contributions and consistency review |
+| [`crv-aidlc-tdd`](crv-aidlc-tdd/SKILL.md) | Decide whether a technical design document is needed, then write it from the HLA |
 | [`crv-aidlc-reverse-engineering`](crv-aidlc-reverse-engineering/SKILL.md) | Build or refresh the shared code knowledge of an existing repository before the architecture is written |
-| [`crv-aidlc-inception`](crv-aidlc-inception/SKILL.md) | Turn the accepted HLA into requirements, stories, a domain design, units, contracts and a Slice plan |
-| [`crv-aidlc-construction`](crv-aidlc-construction/SKILL.md) | Build each Unit from an approved code plan, then run build and test |
+| [`crv-aidlc-inception`](crv-aidlc-inception/SKILL.md) | Turn the HLA into requirements, stories, a domain design, units, contracts and a Slice plan |
+| [`crv-aidlc-construction`](crv-aidlc-construction/SKILL.md) | Build each Unit from a checkbox code plan confirmed with the engineer, then run build and test |
+| [`crv-aidlc-operation`](crv-aidlc-operation/SKILL.md) | Plan and record the release of one Slice of a Bolt; people run every step |
 | [`crv-codebase-onboarding`](crv-codebase-onboarding/SKILL.md) | Produce durable, evidence-backed codebase context in `docs/codebase/` |
+| [`crv-create-jira-epic`](crv-create-jira-epic/SKILL.md) | File one Jira Epic through the Atlassian MCP and verify it against a read-back |
+| [`crv-create-jira-story`](crv-create-jira-story/SKILL.md) | File Jira Stories under a parent Epic with duplicate search and dependency links |
 | [`crv-create-skill`](crv-create-skill/SKILL.md) | Take a skill idea through boundary test, interview, scaffold, validation, and evals |
