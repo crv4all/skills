@@ -160,6 +160,14 @@ DECISION_RECORDS = (  # where a Bolt-level D<n> is declared
     "docs/inception/domain-design/decisions.md",
 )
 PATH_HINT = "set it in .aidlc-local.json or clone it next to the planning repo"
+CALL_OUT_FLAGS = ("departure", "contested", "cross-team")  # status lists these first, marked !
+CHANGES_WINDOW_DAYS = 7  # a machine that has never looked sees the decisions of the last week
+CHANGES_SHOWN = 5  # status is a short resume: called-out ones first, the rest is a count
+SOURCE_BY = re.compile(r"^\s*([^,;\[]+?),\s*(\d{4}-\d{2}-\d{2})")
+# "supersedes [D109]", "replaces ... of [D5] and [D61]", "amends [D81], [D82]": every id cited
+# in the clause that follows one of these words is an earlier decision this one changes.
+CHANGES_WORDS = re.compile(r"\b(?:supersed|replac|amend)\w*([^.;:|]*)", re.IGNORECASE)
+CITED_ID = re.compile(r"\[(D\d+)\]")
 
 STAGES_PATH = Path(__file__).resolve().parent.parent / "assets" / "stages.json"
 STEP_ORDER = ["todo", "asked", "analysed", "produced"]
@@ -1737,6 +1745,8 @@ def cmd_status(
     facts["contributions"] = contributions
     facts["context"] = changes
     facts["completed_affected"] = completed
+    arch = architecture_changes(bolt, state)
+    facts["architecture_changes"] = arch
     unverified = not_verified(state, catalog)
     facts["not_verified"] = unverified
     current_verdict = None
@@ -1754,6 +1764,9 @@ def cmd_status(
         f"Status: {state['status']} | Scope: {state['scope']} | Depth: {state['depth']}",
         f"Intent: {state['intent'][:160]}",
     ]
+    arch_lines = changes_lines(arch)
+    lines.extend(arch_lines)
+    mark_changes_seen(bolt, state, arch["highest"])  # the text is what a person reads
     for phase in PHASES:
         entry = progress[phase]
         note = f", {entry['skipped']} skipped" if entry["skipped"] else ""
@@ -1797,6 +1810,7 @@ def cmd_status(
         "text": "\n".join(
             lines[
                 : 21
+                + len(arch_lines)
                 + len(details)
                 + sum(1 for row in details if row["context_note"])
                 + len(changes)
@@ -3375,7 +3389,8 @@ def decision_rows(text: str) -> list[dict[str, Any]]:
         if not line.strip().startswith("|"):
             columns = None
             continue
-        cells = [re.sub(r"[*`_]", "", c).strip() for c in line.strip().strip("|").split("|")]
+        raw = [c.strip() for c in line.strip().strip("|").split("|")]
+        cells = [re.sub(r"[*`_]", "", c) for c in raw]
         if all(re.fullmatch(r":?-{3,}:?", c) for c in cells if c):
             continue
         if columns is None:
@@ -3399,6 +3414,9 @@ def decision_rows(text: str) -> list[dict[str, Any]]:
                 "flag": cell("flag"),
                 "status": cell("status"),
                 "owner": cell("owner"),
+                "area": cell("layer") or cell("section") or cell("area"),
+                "decision": cell("decision", raw),  # as written: identifiers keep their _
+                "source": cell("source"),
                 "line": number,
             }
         )
@@ -3415,6 +3433,92 @@ def highest_declared_decision(bolt: Path) -> int:
         for row in decision_rows(path.read_text(encoding="utf-8", errors="replace")):
             highest = max(highest, int(row["id"][1:]))
     return highest
+
+
+def architecture_changes(bolt: Path, state: dict[str, Any]) -> dict[str, Any]:
+    """Decisions recorded since this machine last showed them, departures called out first.
+
+    Decision ids only grow, so "since" is the highest id shown before, kept per machine in
+    ``.aidlc-local.json``. A machine that never looked gets the last week, by Source date.
+    """
+    seen = (read_local(planning_root(bolt)).get("seen") or {}).get(str(state["id"]))
+    today = dt.date.today()
+    found: dict[int, dict[str, Any]] = {}
+    for rel in DECISION_RECORDS:
+        path = bolt / rel
+        if not path.is_file():
+            continue
+        for row in decision_rows(path.read_text(encoding="utf-8", errors="replace")):
+            number = int(row["id"][1:])
+            by = SOURCE_BY.match(row["source"] or "")
+            date = by.group(2) if by else None
+            if number in found:
+                continue
+            found[number] = {
+                "id": row["id"],
+                "flag": (row["flag"] or "").strip().lower() or None,
+                "area": f"layer {row['area']}" if (row["area"] or "").isdigit() else row["area"],
+                "summary": shorten(row["decision"] or "", 80),
+                "by": by.group(1).strip() if by else None,
+                "date": date,
+                "changes": changed_ids(row["decision"] or "", row["id"]),
+                "record": rel,
+                "called_out": (row["flag"] or "").strip().lower() in CALL_OUT_FLAGS,
+            }
+    if isinstance(seen, int):
+        new = [row for number, row in found.items() if number > seen]
+        since = f"after D{seen}"
+    else:
+        cutoff = (today - dt.timedelta(days=CHANGES_WINDOW_DAYS)).isoformat()
+        new = [row for row in found.values() if row["date"] and row["date"] >= cutoff]
+        since = f"in the last {CHANGES_WINDOW_DAYS} days"
+    new.sort(key=lambda row: (not row["called_out"], int(row["id"][1:])))
+    return {"since": since, "highest": max(found, default=0), "decisions": new}
+
+
+def changed_ids(text: str, own: str) -> list[str]:
+    """Earlier decisions this decision's text says it supersedes, replaces or amends."""
+    ids = {i for clause in CHANGES_WORDS.findall(text) for i in CITED_ID.findall(clause)}
+    return sorted(ids - {own}, key=lambda i: int(i[1:]))
+
+
+def shorten(text: str, limit: int) -> str:
+    """One line of at most ``limit`` characters, cut at a word."""
+    flat = " ".join(re.sub(r"[*`]", "", text).split())
+    if len(flat) <= limit:
+        return flat
+    return flat[: limit - 1].rsplit(" ", 1)[0] + "…"
+
+
+def changes_lines(changes: dict[str, Any]) -> list[str]:
+    rows = changes["decisions"]
+    if not rows:
+        return []
+    lines = [f"Architecture changes {changes['since']} ({len(rows)}):"]
+    for row in rows[:CHANGES_SHOWN]:
+        mark = "!" if row["called_out"] else " "
+        flag = f" {row['flag']}" if row["flag"] and row["flag"] != "-" else ""
+        area = f" [{row['area']}]" if row["area"] else ""
+        who = ", ".join(part for part in (row["by"], row["date"]) if part)
+        tail = f" | changes {', '.join(row['changes'])}" if row["changes"] else ""
+        lines.append(f"  {mark} {row['id']}{flag}{area}: {row['summary']} | {who or '-'}{tail}")
+    if len(rows) > CHANGES_SHOWN:
+        records = sorted({row["record"] for row in rows})
+        more = len(rows) - CHANGES_SHOWN
+        lines.append(f"    and {more} more in {', '.join(records)}")
+    return lines
+
+
+def mark_changes_seen(bolt: Path, state: dict[str, Any], highest: int) -> None:
+    """Remember on this machine that status showed every decision up to ``highest``."""
+    root = planning_root(bolt)
+    local = read_local(root)
+    held = local.get("seen")
+    seen: dict[str, Any] = held if isinstance(held, dict) else {}
+    if highest and seen.get(str(state["id"])) != highest:
+        seen[str(state["id"])] = highest
+        local["seen"] = seen
+        write_local(root, local)
 
 
 def decision_status_findings(
