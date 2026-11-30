@@ -44,7 +44,7 @@ AZURE_SSH_HOST = "ssh.dev.azure.com"
 KEYS_URL = "https://dev.azure.com/crv4all/_usersSettings/keys"
 ADR_REGISTRY_URL = "git@ssh.dev.azure.com:v3/crv4all/Cloudforce%20Team%20Data/adr-registry"
 #: Override with the CRV_PLANNING_REPO_URL variable or the --planning-url flag.
-PLANNING_REPO_URL = "git@ssh.dev.azure.com:v3/crv4all/DevOps/ai-dlc-monorepo"
+PLANNING_REPO_URL = "git@ssh.dev.azure.com:v3/crv4all/DevOps/ai-dlc-spine"
 SKILLS_SSH_URL = "git@github.com:crv4all/skills.git"
 SKILLS_HTTPS_URL = "https://github.com/crv4all/skills.git"
 KEY_NAME = "id_rsa_crv_azure"

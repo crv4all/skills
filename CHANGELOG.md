@@ -130,6 +130,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The planning repository is `ai-dlc-spine`.** `onboard.py` clones
+  `crv4all/DevOps/ai-dlc-spine` by default (it was `ai-dlc-monorepo`), so the checkout
+  folder is `ai-dlc-spine` too. `--planning-url` still overrides it.
 - **Assumptions are shown to the engineer at the checkpoint.** Every bullet under `## Assumed`
   now ends with `Confirmed by: <who>.`; the gate refuses while one names the engineer (or the
   owner), until the engineer's words go in `--note`, and a pass reports `assumed` and

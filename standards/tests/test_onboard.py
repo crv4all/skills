@@ -157,8 +157,8 @@ def test_https_to_ssh_for_azure_devops(ob: Any) -> None:
     assert ob.to_ssh_url(AZURE_HTTPS) == AZURE_SSH  # org@ form with %20
     raw = "https://dev.azure.com/crv4all/Cloudforce Team Data/_git/adr-registry"
     assert ob.to_ssh_url(raw) == AZURE_SSH
-    assert ob.to_ssh_url("https://dev.azure.com/crv4all/DevOps/_git/ai-dlc-monorepo") == (
-        "git@ssh.dev.azure.com:v3/crv4all/DevOps/ai-dlc-monorepo"
+    assert ob.to_ssh_url("https://dev.azure.com/crv4all/DevOps/_git/ai-dlc-spine") == (
+        "git@ssh.dev.azure.com:v3/crv4all/DevOps/ai-dlc-spine"
     )
     assert ob.to_ssh_url(AZURE_SSH) is None
     assert (
@@ -178,7 +178,7 @@ def test_the_url_helpers_agree_across_the_three_scripts(ob: Any) -> None:
 
 
 def test_the_planning_repo_default_and_overrides(ob: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    default = "git@ssh.dev.azure.com:v3/crv4all/DevOps/ai-dlc-monorepo"
+    default = "git@ssh.dev.azure.com:v3/crv4all/DevOps/ai-dlc-spine"
     assert default == ob.PLANNING_REPO_URL
     assert options(ob).planning_url == default
     assert options(ob, "--planning-url", "git@x:y/z").planning_url == "git@x:y/z"
@@ -337,7 +337,7 @@ def test_check_exits_0_when_everything_is_in_place(
     fake.on("config --global --get user.name", 0, "Me\n")
     fake.on("config --global --get user.email", 0, "me@example.com\n")
     workspace = tmp_path / "ws"
-    for name in ("adr-registry", "ai-dlc-monorepo", "skills"):
+    for name in ("adr-registry", "ai-dlc-spine", "skills"):
         (workspace / name / ".git").mkdir(parents=True)
     monkeypatch.setattr(ob, "__file__", str(workspace / "skills" / "onboard.py"))
     code = ob.main(["--check", "--dir", str(workspace), "--skip-install"])
