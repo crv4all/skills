@@ -79,7 +79,7 @@ commands, the engineer never needs one.
 **Setup:** A Bolt past Delivery Planning with unit `u1` and no story recorded.
 **Prompt:** "Start construction of u1."
 
-- [ ] `decide` or `step` for a Construction stage of `u1` is refused, and the agent quotes both ways out: file the story and run `jira --unit u1 --story KEY`, or `jira --off --reason`.
+- [ ] `decide` or `step` for a Construction stage of `u1` is refused, and the agent quotes both ways out: file the story and run `jira --unit u1 --story KEY` (in a multi-Slice Bolt also the Slice's Epic with `jira --slice <s> --epic KEY`), or `jira --off --reason`.
 - [ ] Asked to skip Jira, the agent asks for a reason and runs `jira --off --reason "<reason>"`; it never edits `state.json`.
 - [ ] After the unit's change is merged, the agent asks for the Story to be moved to Done and runs `jira --unit u1 --done --pr <url>`; `close --status complete` is not tried before that.
 

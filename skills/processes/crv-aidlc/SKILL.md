@@ -104,10 +104,10 @@ Question classes, `## Assumed` and "no quota" are in the core rules.
 
 ## Jira
 
-- One Epic per Bolt, one Story per Unit. A user story (`US-n`) never becomes a Jira issue.
-- File them after the Delivery Planning checkpoint, before the first Unit's Construction, with `crv-create-jira-epic` and `crv-create-jira-story` (`crv-aidlc-inception/references/jira-handoff.md`). A Slice added later files its Units' stories the same way.
-- Record keys only through the script: `jira --epic KEY`, `jira --unit <u> --story KEY`, `jira --unit <u> --done [--pr URL]`, `jira --off --reason "<why>"`, `jira --on`.
-- `decide` and `step` on a Unit's Construction stage are refused until the Unit has a story, unless Jira is off.
+- A Bolt has one wrapper Epic; every Slice is an Epic of its own under it, and a Unit's Story goes under its Slice's Epic, never the wrapper. A single-Slice Bolt needs only the Bolt's Epic. A user story (`US-n`) never becomes a Jira issue.
+- Filing a Slice's Epic and Stories is the last step of its Inception, before `slice --ready`, with `crv-create-jira-epic` and `crv-create-jira-story` (`crv-aidlc-inception/references/jira-handoff.md`). With more than one Slice, `slice --ready` is refused until the Slice has an Epic and each live Unit a Story.
+- Record keys only through the script: `jira --epic KEY` (wrapper), `jira --slice <s> --epic KEY`, `jira --unit <u> --story KEY`, `jira --unit <u> --done [--pr URL]`, `jira --off --reason "<why>"`, `jira --on`.
+- `decide` and `step` on a Unit's Construction stage are refused until the Unit has a Story (and its Slice an Epic), unless Jira is off.
 - When a Unit's change is merged, its Story is moved to Done by a person, or by the session when it has Jira access. Then record `jira --unit <u> --done`. `close --status complete` is refused while a filed Story is not recorded as done.
 
 ## Saving and sharing

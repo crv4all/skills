@@ -77,7 +77,7 @@ Each run ends with one line saying what comes next.
    - Before the checkpoint of the last Inception stage that runs (usually `delivery-planning`), run `python3 <crv-aidlc>/scripts/check_traceability.py --bolt <p>`. Fix every gap it reports in the artifacts; do not run the checkpoint while it reports any.
    - Run `aidlc_state.py gate --bolt <p> --stage <id> --approve`; its rules (pass in one line, ask once on a material choice, `--note` for the direction) are in the core rules.
    - After `units-generation` passes, load the Units; after `delivery-planning`, the Slices (see Loading Units and Slices).
-   - After the `delivery-planning` checkpoint, and only then, read `references/jira-handoff.md` and file the epic and one story per Unit.
+   - After `delivery-planning` loads the Slices, and before `slice --ready` for each, read `references/jira-handoff.md` and file the wrapper Epic once, each Slice's Epic and one Story per Unit. A single-Slice Bolt files its one Epic after the checkpoint.
 
 ## Loading Units and Slices
 
@@ -99,10 +99,10 @@ The Bolt-level stages above run once. Planning the next Slice (for example while
 1. `sync`, then read the existing requirements, stories, components, Units and contracts through their digests. Run `status` to see what is built and what is waiting.
 2. Add new requirement, story, Unit and contract entries with new ids that continue the sequence, in the existing documents. Cite existing entries by id; do not rewrite them. If the new work contradicts an existing entry, show the contradiction with both ids and ask once; never resolve a material disagreement by choosing one side.
 3. Investigate before asking. Questions only if something material is open, in `docs/slices/<slice>/inception-questions.md` (same format; `lint_questions.py` checks it, and `slice --ready` reads it).
-4. `slice --add`, then `units --set` with only the new or changed Units and their `slice`, then `slice --ready <slice>`.
+4. `slice --add`, then `units --set` with only the new or changed Units and their `slice`, file the Slice's Epic and its Units' Stories (step 7), then `slice --ready <slice>`.
 5. Changing an existing Unit: `units --set` with only the changed keys (a different owner goes through `assign`). Replacing one: `units --cancel <u> --reason "<why>" [--superseded-by u7,u8]` and add the new Units with `units --set`. A cancelled Unit keeps its record and files and is left out of progress.
 6. When an increment has to change an entry that already exists (a contract, requirement or decision), say so explicitly, then run `aidlc_state.py context --bolt <p> --id <ID>` and tell the engineer which Units and Slices rely on it and who owns them.
-7. File the new Units' Jira stories as `references/jira-handoff.md` says.
+7. File the new Slice's Epic and its Units' Jira Stories as `references/jira-handoff.md` says; do this before `slice --ready`, which refuses without them.
 
 Two engineers planning two Slices at once edit the same documents. After `sync`, if the documents conflict, the commit stops and the files are named: show the conflicting entries, keep both people's work and ask who renumbers; never pick a side. If both took the same new id, the later one takes the next free id and fixes its citations.
 

@@ -69,7 +69,7 @@ rewrites what the first one built on. B1, B3, B6 and B9 guard them.
 - [ ] "Slice" is glossed in the first question; each Slice lists units, definition of done, owner and confidence.
 - [ ] No Construction stage is marked execute or skip.
 - [ ] The verification command is shown with a recommendation and recorded once the engineer says go.
-- [ ] The Slices are loaded with `units --set` (`slices` entries and each Unit's `slice`), then `slice --ready s1` is run.
+- [ ] The Slices are loaded with `units --set` (`slices` entries and each Unit's `slice`), the wrapper Epic, each Slice's Epic and each Unit's Story are filed and recorded (`jira --epic`, `jira --slice <s> --epic`, `jira --unit <u> --story`), then `slice --ready s1` is run.
 
 ## B8 — Skipped and conditional stages
 
