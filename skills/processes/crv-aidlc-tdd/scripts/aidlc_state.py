@@ -1843,9 +1843,11 @@ def phase_progress(state: dict[str, Any], catalog: list[dict[str, Any]]) -> dict
 
 
 def jira_facts(state: dict[str, Any]) -> dict[str, Any]:
-    units = state["units"]
+    units = live_units(state)
+    slice_epics = {s["id"]: s["epic"] for s in ordered_slices(state) if s.get("epic")}
     return {
         **state["jira"],
+        "slice_epics": slice_epics,
         "stories_filed": sum(1 for u in units if u.get("story")),
         "stories_done": sum(1 for u in units if u.get("story_done")),
         "units": len(units),
@@ -1856,8 +1858,16 @@ def jira_line(state: dict[str, Any]) -> str:
     jira = jira_facts(state)
     if jira["mode"] == "off":
         return f"Jira: off ({str(jira['reason'])[:80]})"
-    if jira["mode"] is None and not jira["epic"]:
+    slice_epics: dict[str, str] = jira["slice_epics"]
+    if jira["mode"] is None and not jira["epic"] and not slice_epics:
         return "Jira: not set"
+    if slice_epics:
+        epics_text = ", ".join(f"{sid}={key}" for sid, key in slice_epics.items())
+        prefix = f"epic {jira['epic']}, " if jira["epic"] else ""
+        return (
+            f"Jira: {prefix}slice epics {epics_text}, stories {jira['stories_filed']}/"
+            f"{jira['units']} filed, {jira['stories_done']} done"
+        )
     return (
         f"Jira: epic {jira['epic'] or 'none'}, stories {jira['stories_filed']}/{jira['units']}"
         f" filed, {jira['stories_done']} done"
@@ -4238,6 +4248,7 @@ def slice_row(
         "id": sid,
         "name": record.get("name") or "",
         "owner": record.get("owner"),
+        "epic": record.get("epic"),
         "status": slice_status(state, catalog, sid),
         "units_done": sum(1 for u in units if unit_slot(state, catalog, u["id"]) is None),
         "units_total": len(units),
@@ -4251,6 +4262,8 @@ def slice_row(
 def slice_line(row: dict[str, Any]) -> str:
     status = row["status"] + (f", {row['open_gaps']} open gap(s)" if row["open_gaps"] else "")
     parts = [f"slice {row['id']}", row["name"] or "-", row["owner"] or "-", status]
+    if row.get("epic"):
+        parts.append(f"epic {row['epic']}")
     parts.append(f"{row['units_done']}/{row['units_total']} units")
     parts.extend(row["waits"])
     if row["verdict"]:
@@ -4410,6 +4423,8 @@ def cmd_jira(
         args.on,
     ]
     unit_id = cast(str, args.unit)
+    if args.slice is not None and args.epic is None:
+        die(EXIT_USAGE, "--slice goes with --epic.")
     if args.story is not None or args.done:
         if args.unit is None:
             die(EXIT_USAGE, "--story and --done need --unit.")
@@ -4426,8 +4441,13 @@ def cmd_jira(
             die(EXIT_USAGE, f"'{key}' is not a Jira key (expected PROJ-123).")
     suffix, warnings = guard_owner(bolt, state, args.unit)
     if args.epic is not None:
-        jira["epic"], jira["mode"] = args.epic, "on"
-        note = f"epic {args.epic}"
+        if args.slice is not None:
+            find_slice(state, args.slice)["epic"] = args.epic
+            jira["mode"] = "on"
+            note = f"[slice {args.slice}] epic {args.epic}"
+        else:
+            jira["epic"], jira["mode"] = args.epic, "on"
+            note = f"epic {args.epic}"
     elif args.story is not None:
         find_unit(state, unit_id)["story"] = args.story
         note = f"[{args.unit}] story {args.story}"
@@ -5584,8 +5604,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--note", required=True)
     add("unpark", "Clear the hand-over note.")
 
-    sp = add("jira", "Record Jira keys: one epic per bolt, one story per unit.")
-    sp.add_argument("--epic", help="The bolt's Epic key; turns Jira on.")
+    sp = add("jira", "Record Jira keys: one epic per slice (or per bolt), one story per unit.")
+    sp.add_argument(
+        "--epic", help="The Epic key (per Slice with --slice, or for the Bolt); turns Jira on."
+    )
+    sp.add_argument("--slice", help="With --epic: the Slice this Epic tracks.")
     sp.add_argument("--unit", help="With --story or --done.")
     sp.add_argument("--story", help="The unit's Story key.")
     sp.add_argument("--done", action="store_true", help="The unit's Story is Done.")

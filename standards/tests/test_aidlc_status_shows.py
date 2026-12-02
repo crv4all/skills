@@ -155,3 +155,15 @@ def test_status_and_next_follow_execution_order_across_slices(bolt: Bolt) -> Non
     nxt = bolt.run("next")[1]
     assert nxt["stage"] == "build-and-test" and nxt["slice"] == "s1"
 
+
+def test_jira_supports_one_epic_per_slice(bolt: Bolt) -> None:
+    two_slices(bolt)
+    assert bolt.run("jira", "--slice", "s1")[0] == 2
+    code, data, _ = bolt.run("jira", "--slice", "s1", "--epic", "DAP-101")
+    assert code == 0, data
+    assert data["jira"]["slice_epics"] == {"s1": "DAP-101"}
+    assert row(bolt, "s1")["epic"] == "DAP-101"
+    assert row(bolt, "s2")["epic"] is None
+    text = bolt.run("status", "--format", "text")[2]
+    assert "  slice s1 | - | Ana | ready | epic DAP-101 | 0/2 units" in text
+    assert "Jira: slice epics s1=DAP-101, stories 0/3 filed, 0 done" in text

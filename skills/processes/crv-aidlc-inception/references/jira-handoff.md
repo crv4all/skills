@@ -1,27 +1,34 @@
 # Jira handoff
 
-Read only when filing, after the Delivery Planning checkpoint (or, for a later Slice, after `slice --ready`) and before the first Unit's Construction. Mapping: one Epic per Bolt, one Story per unit of work. A user story (`US-n`) never becomes a Jira issue. Reason: a unit is what a team builds and tracks; user stories are planning detail inside it.
+Read only when filing for a Slice that is ready to build — after its Inception increment and `slice --ready` (or, for a single-Slice Bolt, after the Delivery Planning checkpoint) and right before its first Unit enters Construction. Never file Epics or Stories ahead of time for Slices that have not completed Inception yet.
+
+Mapping:
+- **Multi-Slice Bolt:** one Epic per Slice, one Story per Unit of work in that Slice. Never overload one Bolt-level Epic with every Slice's Stories.
+- **Single-Slice / bugfix Bolt:** one Epic for the Bolt, one Story per Unit of work.
+- A user story (`US-n`) never becomes a Jira issue. Reason: a Unit is what a team builds and tracks; user stories are planning detail inside it.
 
 If the Bolt has no Jira, run `aidlc_state.py jira --bolt <p> --off --reason "<why>"` and stop.
 
 ## Epic
 
-Build the input for `crv-create-jira-epic` from the digests of `requirements.md` and `hla.md` (when it exists):
-- outcome and problem: the intent and the requirements digest, in plain words;
-- scope and out of scope: the units and what the requirements exclude;
-- success criteria: the measurable outcomes of the requirements.
+File the Epic only for the Slice about to start Construction (or the Bolt, if single-Slice). Build the input for `crv-create-jira-epic` from the Slice's entry in `slice-plan.md` plus the digests of `requirements.md` and `hla.md` (when it exists):
+- outcome and problem: the Slice goal (or Bolt intent) and relevant requirements digest, in plain words;
+- scope and out of scope: the Slice's Units and what the requirements exclude;
+- success criteria: the Slice's definition of done and measurable outcomes.
 
-Ask the person for the project and team; never guess them. Record the key: `aidlc_state.py jira --bolt <p> --epic KEY`.
+Ask the person for the project and team; never guess them. Record the key:
+- Multi-Slice Bolt: `aidlc_state.py jira --bolt <p> --slice <sid> --epic KEY`
+- Single-Slice Bolt: `aidlc_state.py jira --bolt <p> --epic KEY`
 
 ## Stories
 
-One input candidate per unit, in the schema of `crv-create-jira-story`:
+One input candidate per Unit of the Slice being started, in the schema of `crv-create-jira-story`:
 
 | Field | Value |
 | --- | --- |
 | `id` | the unit id from `state.json` |
 | `summary` | the unit name |
-| `parent` | the epic key |
+| `parent` | the Slice's Epic key (or Bolt Epic key for a single-Slice Bolt) |
 | `goal` | for a technical unit: one sentence on what is true afterwards and why |
 | `user_story` | instead of `goal`, when the unit serves one persona's stories |
 | `acceptance_criteria` | the texts of the acceptance criteria of the stories mapped to the unit in `unit-of-work-story-map.md` |
