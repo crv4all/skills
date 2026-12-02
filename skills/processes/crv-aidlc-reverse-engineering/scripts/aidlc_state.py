@@ -732,8 +732,74 @@ def get_record(state: dict[str, Any], stage: dict[str, Any], unit: Optional[str]
 Slot = tuple[dict[str, Any], Optional[str]]
 
 
+def ordered_slices(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Slices in execution order: dependencies first, declaration order as tie-breaker."""
+    slices = list(state.get("slices", []))
+    by_id = {s["id"]: (idx, s) for idx, s in enumerate(slices)}
+    indeg: dict[str, int] = {s["id"]: 0 for s in slices}
+    edges: dict[str, list[str]] = {s["id"]: [] for s in slices}
+    for s in slices:
+        sid = s["id"]
+        for dep in s.get("depends_on") or []:
+            if dep in by_id and dep != sid:
+                edges[dep].append(sid)
+                indeg[sid] += 1
+    ready = [sid for sid, deg in indeg.items() if deg == 0]
+    ordered: list[dict[str, Any]] = []
+    while ready:
+        ready.sort(key=lambda sid: by_id[sid][0])
+        sid = ready.pop(0)
+        ordered.append(by_id[sid][1])
+        for nxt in edges[sid]:
+            indeg[nxt] -= 1
+            if indeg[nxt] == 0:
+                ready.append(nxt)
+    if len(ordered) < len(slices):  # cycle fallback: keep any remaining in declaration order
+        seen = {s["id"] for s in ordered}
+        ordered.extend(s for s in slices if s["id"] not in seen)
+    return ordered
+
+
+def ordered_live_units(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Live Units in execution order: dependencies, then Slice order, then declaration order."""
+    units = live_units(state)
+    slice_rank = {s["id"]: idx for idx, s in enumerate(ordered_slices(state))}
+    no_slice = len(slice_rank)
+    by_id = {u["id"]: (idx, u) for idx, u in enumerate(units)}
+    indeg: dict[str, int] = {u["id"]: 0 for u in units}
+    edges: dict[str, list[str]] = {u["id"]: [] for u in units}
+    for u in units:
+        uid = u["id"]
+        for dep in u.get("depends_on") or []:
+            if dep.get("on", "done") == "contract":
+                continue
+            other = dep["unit"]
+            if other in by_id and other != uid:
+                edges[other].append(uid)
+                indeg[uid] += 1
+
+    def rank(uid: str) -> tuple[int, int]:
+        idx, u = by_id[uid]
+        return (slice_rank.get(u.get("slice") or "", no_slice), idx)
+
+    ready = [uid for uid, deg in indeg.items() if deg == 0]
+    ordered: list[dict[str, Any]] = []
+    while ready:
+        ready.sort(key=rank)
+        uid = ready.pop(0)
+        ordered.append(by_id[uid][1])
+        for nxt in edges[uid]:
+            indeg[nxt] -= 1
+            if indeg[nxt] == 0:
+                ready.append(nxt)
+    if len(ordered) < len(units):  # cycle fallback: keep any remaining in declaration order
+        seen = {u["id"] for u in ordered}
+        ordered.extend(u for u in units if u["id"] not in seen)
+    return ordered
+
+
 def slots(state: dict[str, Any], catalog: list[dict[str, Any]]) -> list[Slot]:
-    """Every (stage, unit or slice) in working order; per-unit stages run unit by unit and
+    """Every (stage, unit or slice) in execution order; per-unit stages run unit by unit and
     per-Slice stages Slice by Slice."""
     result: list[Slot] = []
     expanded: set[str] = set()
@@ -745,9 +811,9 @@ def slots(state: dict[str, Any], catalog: list[dict[str, Any]]) -> list[Slot]:
             expanded.add(kind)
             group = [sub for sub in catalog if sub.get(kind)]
             if kind == "per_unit":
-                owners, empty = live_units(state), not state["units"]
+                owners, empty = ordered_live_units(state), not state["units"]
             else:  # a Slice whose Units are all cancelled has nothing left to build or test
-                owners = [s for s in state["slices"] if not slice_cancelled(state, s["id"])]
+                owners = [s for s in ordered_slices(state) if not slice_cancelled(state, s["id"])]
                 empty = not state["slices"]
             if not owners and empty:  # the "no Units yet" placeholder: only when none exist
                 result.append((group[0], None))
@@ -821,9 +887,33 @@ def slot_next(
     return result
 
 
+def slot_is_blocked(
+    state: dict[str, Any],
+    catalog: list[dict[str, Any]],
+    item: dict[str, Any],
+    owner: Optional[str],
+) -> bool:
+    """True when a per-unit or per-Slice slot cannot run yet due to dependencies or readiness."""
+    if owner is None:
+        return False
+    if item["per_unit"]:
+        if blocked_by(state, catalog, owner):
+            return True
+        mine = next(
+            (s for s in state["slices"] if s["id"] == find_unit(state, owner).get("slice")), None
+        )
+        if mine is None:
+            return False
+        return (not mine.get("ready")) or bool(slice_dep_waits(state, catalog, mine["id"]))
+    if is_slice_stage(item):
+        return bool(slice_waits(state, catalog, owner))
+    return False
+
+
 def compute_next(
     state: dict[str, Any], catalog: list[dict[str, Any]], bolt: Optional[Path] = None
 ) -> dict[str, Any]:
+    fallback: Optional[tuple[dict[str, Any], Optional[str], Optional[dict[str, Any]]]] = None
     for item, unit in slots(state, catalog):
         record = slot_record(state, item, unit)
         if is_done(record):
@@ -831,12 +921,12 @@ def compute_next(
         if is_split(state) and (item["per_unit"] or is_slice_stage(item)) and unit is not None:
             rows = [
                 next_for_unit(bolt, state, catalog, u["id"])
-                for u in live_units(state)
+                for u in ordered_live_units(state)
                 if unit_slot(state, catalog, u["id"]) is not None
             ]
             slice_rows_ = [
                 next_for_slice(bolt, state, catalog, s["id"])
-                for s in state["slices"]
+                for s in ordered_slices(state)
                 if slice_slot(state, catalog, s["id"]) is not None
             ]
             return {
@@ -847,7 +937,14 @@ def compute_next(
                 "units": rows,
                 "slices": slice_rows_,
             }
-        return slot_next(state, item, unit, record)
+        if not item["per_unit"] and not is_slice_stage(item):
+            return slot_next(state, item, unit, record)
+        if fallback is None:
+            fallback = (item, unit, record)
+        if not slot_is_blocked(state, catalog, item, unit):
+            return slot_next(state, item, unit, record)
+    if fallback is not None:
+        return slot_next(state, *fallback)
     return {"done": True, "stage": None, "unit": None, "action": "close"}
 
 
@@ -997,6 +1094,10 @@ def next_for_unit(
         result["blocked"] = waits_sentence(waiting)
     elif mine is not None and not mine.get("ready"):
         result["blocked"] = f"slice {mine['id']} is not ready"
+    elif mine is not None:
+        dep_waits = slice_dep_waits(state, catalog, mine["id"])
+        if dep_waits:
+            result["blocked"] = "; ".join(dep_waits)
     return with_context(bolt, state, catalog, result)
 
 
@@ -1770,9 +1871,11 @@ def unit_detail(
     nxt = next_for_unit(bolt, state, catalog, unit_id)
     return {
         "id": unit_id,
+        "slice": unit.get("slice"),
         "owner": unit.get("owner"),
         "repo": unit.get("repo"),
         "blocked_by": nxt["blocked_by"],
+        "blocked": nxt.get("blocked"),
         "stage": nxt["stage"],
         "action": nxt["action"],
         "verification_skipped": verification_skipped(catalog, unit.get("stages"), False),
@@ -1783,9 +1886,17 @@ def unit_detail(
 def cmd_status(
     bolt: Path, state: dict[str, Any], catalog: list[dict[str, Any]], fmt: str
 ) -> dict[str, Any]:
-    nxt = compute_next(state, catalog)
+    nxt = compute_next(state, catalog, bolt)
     parked = bool(state.get("parked"))
     progress = phase_progress(state, catalog)
+    if state["status"] == "open":
+        current: dict[str, Any] = {"stage": nxt.get("stage"), "unit": nxt.get("unit")}
+        if nxt.get("slice"):
+            current["slice"] = nxt["slice"]
+        next_text = describe_next(nxt)
+    else:
+        current = state["current"]
+        next_text = state["next_action"]
     facts = {
         "id": state["id"],
         "title": state["title"],
@@ -1796,17 +1907,17 @@ def cmd_status(
         "phases": progress,
         "units": len(state["units"]),
         "slices": len(state["slices"]),
-        "current": state["current"],
+        "current": current,
         "step": nxt.get("step"),
         "action": "parked" if parked else nxt["action"],
-        "next_action": PARKED_NEXT if parked else state["next_action"],
+        "next_action": PARKED_NEXT if parked else next_text,
         "parked": state["parked"],
         "jira": jira_facts(state),
     }
-    details = [unit_detail(bolt, state, catalog, u["id"]) for u in live_units(state)]
+    details = [unit_detail(bolt, state, catalog, u["id"]) for u in ordered_live_units(state)]
     changes, completed = context_rows(bolt, state, catalog)
     facts["unit_details"] = details
-    slice_rows = [slice_row(bolt, state, catalog, s["id"]) for s in state["slices"]]
+    slice_rows = [slice_row(bolt, state, catalog, s["id"]) for s in ordered_slices(state)]
     facts["slice_details"] = slice_rows
     contributions = contribution_rows(bolt)
     facts["contributions"] = contributions
@@ -1845,8 +1956,14 @@ def cmd_status(
             step = f"{row['stage']} (parked)"
         if row["verification_skipped"]:
             step += " (verification skipped)"
-        waits = f" | {waits_sentence(row['blocked_by'])}" if row["blocked_by"] else ""
-        lines.append(f"  {row['id']} | {row['owner'] or '-'} | {step}{waits}")
+        slice_tag = f" | {row['slice']}" if row.get("slice") else ""
+        if row["blocked_by"]:
+            waits = f" | {waits_sentence(row['blocked_by'])}"
+        elif row.get("blocked"):
+            waits = f" | {row['blocked']}"
+        else:
+            waits = ""
+        lines.append(f"  {row['id']} | {row['owner'] or '-'} | {step}{slice_tag}{waits}")
         if row["context_note"]:
             lines.append(f"    {row['context_note']}")
     lines.extend(slice_line(row) for row in slice_rows)
@@ -1870,7 +1987,7 @@ def cmd_status(
         lines.append(f"Current: {where_text(nxt)}, step {nxt['step']}{suffix}")
     if current_verdict:
         lines.append(f"Verdict: {current_verdict}")
-    lines.append(f"Next: {PARKED_NEXT if parked else state['next_action']}")
+    lines.append(f"Next: {PARKED_NEXT if parked else next_text}")
     if state["parked"]:
         lines.append(f"Parked: {parked_note(state)}")
     return {
@@ -2039,17 +2156,19 @@ def overview_row(bolt: Path, catalog: list[dict[str, Any]]) -> dict[str, Any]:
     for code, found in (("context-changed", changes), ("completed-work-affected", completed)):
         for row in found:
             problems.append({"code": code, "where": where_text(row), "message": report_text(row)})
-    for unit in live_units(state):
+    for unit in ordered_live_units(state):
         nxt = next_for_unit(bolt, state, catalog, unit["id"])
         open_unit = not nxt["done"]
         doing = "(parked)" if state.get("parked") else nxt["action"]
         units.append(
             {
                 "id": unit["id"],
+                "slice": unit.get("slice"),
                 "owner": unit.get("owner"),
                 "repo": unit.get("repo"),
                 "next": f"{nxt['stage']} {doing}" if open_unit else "done",
                 "blocked_by": nxt["blocked_by"],
+                "blocked": nxt.get("blocked"),
                 "story": unit.get("story"),
                 "pr": (unit.get("story_done") or {}).get("pr"),
             }
@@ -2078,7 +2197,7 @@ def overview_row(bolt: Path, catalog: list[dict[str, Any]]) -> dict[str, Any]:
         else describe_next(compute_next(state, catalog, bolt)),
         "parked": state.get("parked"),
         "units": units,
-        "slices": [slice_row(bolt, state, catalog, s["id"]) for s in state["slices"]],
+        "slices": [slice_row(bolt, state, catalog, s["id"]) for s in ordered_slices(state)],
         "context": changes,
         "completed_affected": completed,
         "contributions": contribution_rows(bolt),
@@ -2100,8 +2219,16 @@ def overview_text(rows: list[dict[str, Any]]) -> str:
         if row.get("parked"):
             lines.append(f"  parked: {parked_note(row)}")
         for unit in row["units"]:
-            waits = f" | {waits_sentence(unit['blocked_by'])}" if unit["blocked_by"] else ""
-            lines.append(f"  unit {unit['id']} | {unit['owner'] or '-'} | {unit['next']}{waits}")
+            slice_tag = f" | {unit['slice']}" if unit.get("slice") else ""
+            if unit["blocked_by"]:
+                waits = f" | {waits_sentence(unit['blocked_by'])}"
+            elif unit.get("blocked"):
+                waits = f" | {unit['blocked']}"
+            else:
+                waits = ""
+            lines.append(
+                f"  unit {unit['id']} | {unit['owner'] or '-'} | {unit['next']}{slice_tag}{waits}"
+            )
         lines.extend(slice_line(entry) for entry in row["slices"])
         lines.extend(f"  contribution {contribution_line(c)}" for c in row["contributions"])
         for item in row["not_verified"]:

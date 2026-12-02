@@ -10,6 +10,14 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`status` and `next` follow execution order across Slices.** They listed and routed
+  Units and Slices in array order, so a Unit of a later Slice declared early (for example
+  a placeholder that was replaced) was offered before the Slice it depends on. Both now
+  order Slices by their dependencies and Units by theirs, offer a blocked Unit only when
+  nothing unblocked is left, and show each Unit's Slice and why it waits.
+
 ## [0.2.1] — 2026-11-30
 
 ### Added
