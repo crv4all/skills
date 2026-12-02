@@ -70,7 +70,8 @@ EPILOG = """commands:
   workspace   workspace file, checkouts  --bolt P [--extra name=path]... [--fetch] [--clone]
               [--out F]
   target      add or drop a target       --bolt P --add name=path | --remove NAME
-  jira        record Jira keys           --bolt P --epic K | --unit U --story K | --unit U --done
+  jira        record Jira keys           --bolt P --epic K (wrapper) | --slice S --epic K (the
+                                         Slice's Epic) | --unit U --story K | --unit U --done
                                          [--pr URL] | --off --reason R | --on
   park/unpark hand-over note             --bolt P --note N
   close       close the bolt          --bolt P --status complete|superseded|archived
@@ -847,6 +848,37 @@ def story_missing(state: dict[str, Any], unit: str) -> bool:
     return not find_unit(state, unit).get("story")
 
 
+def per_slice_epics(state: dict[str, Any]) -> bool:
+    """True when each Slice needs an Epic of its own under the Bolt's wrapper Epic: Jira is
+    not off and the Bolt has more than one Slice that is not cancelled. A single-Slice Bolt
+    needs only the Bolt's Epic."""
+    if state["jira"]["mode"] == "off":
+        return False
+    return sum(1 for s in state["slices"] if not slice_cancelled(state, s["id"])) > 1
+
+
+def slice_epic_missing(state: dict[str, Any], sid: str) -> bool:
+    return per_slice_epics(state) and not find_slice(state, sid).get("epic")
+
+
+def slice_stories_missing(state: dict[str, Any], sid: str) -> list[str]:
+    """The live Units of the Slice with no Story recorded, when Slices have Epics."""
+    if not per_slice_epics(state):
+        return []
+    return [u["id"] for u in slice_units(state, sid) if not u.get("story")]
+
+
+def slice_jira_missing(state: dict[str, Any], sid: str) -> list[str]:
+    """What filing still lacks for a Slice, as short phrases; empty when nothing does."""
+    missing = []
+    if slice_epic_missing(state, sid):
+        missing.append("its Epic")
+    stories = slice_stories_missing(state, sid)
+    if stories:
+        missing.append("Stories for " + ", ".join(stories))
+    return missing
+
+
 def slot_next(
     state: dict[str, Any],
     item: dict[str, Any],
@@ -870,21 +902,41 @@ def slot_next(
             blocked = "there is no Slice yet; add one with `slice --add`"
         return {**base, "step": None, "action": "load-units", "blocked": blocked}
     base["step"] = record["step"]
+    jira_hint = jira_filing_hint(state, item, unit)
     if record["decision"] == "pending":
         hint: dict[str, Any] = {"runs_when": item.get("runs_when", "")}
         if unit:
             hint["unit_kind"] = find_unit(state, unit).get("kind")
+        if jira_hint:
+            hint["jira"] = jira_hint
         return {**base, "action": "decide", **hint}
     action = ACTIONS[record["step"]]
     if action == "ask" and not item["questions"]:
         action = "produce"
     result = {**base, "action": action}
-    if unit and is_construction_unit_stage(item) and story_missing(state, unit):
-        result["jira"] = (
+    if jira_hint:
+        result["jira"] = jira_hint
+    return result
+
+
+def jira_filing_hint(
+    state: dict[str, Any], item: dict[str, Any], unit: Optional[str]
+) -> Optional[str]:
+    """What Jira filing a Unit's Construction stage waits for, or ``None``."""
+    if not unit or not is_construction_unit_stage(item):
+        return None
+    sid = str(find_unit(state, unit).get("slice") or "")
+    if sid and slice_epic_missing(state, sid):
+        return (
+            f"slice {sid} has no Epic: file it, then `jira --slice {sid} --epic KEY`, "
+            "or `jira --off --reason`."
+        )
+    if story_missing(state, unit):
+        return (
             f"unit {unit} has no Jira story: file it, then `jira --unit {unit} --story KEY`, "
             "or `jira --off --reason`."
         )
-    return result
+    return None
 
 
 def slot_is_blocked(
@@ -1863,7 +1915,7 @@ def jira_line(state: dict[str, Any]) -> str:
         return "Jira: not set"
     if slice_epics:
         epics_text = ", ".join(f"{sid}={key}" for sid, key in slice_epics.items())
-        prefix = f"epic {jira['epic']}, " if jira["epic"] else ""
+        prefix = f"wrapper epic {jira['epic']}, " if jira["epic"] else ""
         return (
             f"Jira: {prefix}slice epics {epics_text}, stories {jira['stories_filed']}/"
             f"{jira['units']} filed, {jira['stories_done']} done"
@@ -4249,6 +4301,7 @@ def slice_row(
         "name": record.get("name") or "",
         "owner": record.get("owner"),
         "epic": record.get("epic"),
+        "jira_missing": slice_jira_missing(state, sid) if record.get("ready") else [],
         "status": slice_status(state, catalog, sid),
         "units_done": sum(1 for u in units if unit_slot(state, catalog, u["id"]) is None),
         "units_total": len(units),
@@ -4266,6 +4319,8 @@ def slice_line(row: dict[str, Any]) -> str:
         parts.append(f"epic {row['epic']}")
     parts.append(f"{row['units_done']}/{row['units_total']} units")
     parts.extend(row["waits"])
+    if row.get("jira_missing"):
+        parts.append("Jira filing missing: " + " and ".join(row["jira_missing"]))
     if row["verdict"]:
         parts.append(f"verdict {row['verdict']}")
     if row["verification_skipped"]:
@@ -4361,6 +4416,25 @@ def cmd_slice(
         check_slice_deps(Path(args.bolt), {s["id"]: s for s in state["slices"]})
     except Fail as exc:
         raise Fail(EXIT_FINDINGS, exc.message) from None
+    missing = slice_jira_missing(state, sid)
+    if missing:
+        raise Fail(
+            EXIT_FINDINGS,
+            f"slice {sid} cannot be ready: Jira filing is missing " + " and ".join(missing) + ".",
+            findings=[
+                {
+                    "code": "jira-filing-missing",
+                    "slice": sid,
+                    "message": (
+                        "file the Slice's Epic and one Story per Unit as the last step of its "
+                        "Inception (crv-aidlc-inception references/jira-handoff.md), then run "
+                        f"`jira --bolt <p> --slice {sid} --epic KEY` and `jira --bolt <p> "
+                        "--unit <u> --story KEY`; or run `jira --bolt <p> --off --reason "
+                        '"<why>"`.'
+                    ),
+                }
+            ],
+        )
     gaps, informational = readiness_gaps(bolt, state, catalog, sid)
     note = " ".join((args.note or "").split())
     if gaps and not note:
@@ -4479,7 +4553,28 @@ def cmd_jira(
 
 def require_story(state: dict[str, Any], stage: dict[str, Any], unit: Optional[str]) -> None:
     """Refuse Construction for a unit with no Jira story, unless Jira is off."""
-    if unit is None or not is_construction_unit_stage(stage) or not story_missing(state, unit):
+    if unit is None or not is_construction_unit_stage(stage):
+        return
+    sid = find_unit(state, unit).get("slice")
+    if sid and slice_epic_missing(state, sid):
+        raise Fail(
+            EXIT_FINDINGS,
+            f"slice {sid} has no Jira Epic; Construction of unit {unit} cannot start.",
+            findings=[
+                {
+                    "code": "jira-slice-epic-missing",
+                    "stage": stage["id"],
+                    "unit": unit,
+                    "slice": sid,
+                    "message": (
+                        f"file the Slice's Epic with crv-create-jira-epic and run `jira --bolt "
+                        f"<p> --slice {sid} --epic KEY`, or run `jira --bolt <p> --off --reason "
+                        '"<why>"`.'
+                    ),
+                }
+            ],
+        )
+    if not story_missing(state, unit):
         return
     raise Fail(
         EXIT_FINDINGS,
@@ -5604,11 +5699,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--note", required=True)
     add("unpark", "Clear the hand-over note.")
 
-    sp = add("jira", "Record Jira keys: one epic per slice (or per bolt), one story per unit.")
-    sp.add_argument(
-        "--epic", help="The Epic key (per Slice with --slice, or for the Bolt); turns Jira on."
+    sp = add(
+        "jira",
+        "Record Jira keys: a wrapper epic for the bolt, an epic per slice under it, one story "
+        "per unit (a unit's story goes under its slice's epic).",
     )
-    sp.add_argument("--slice", help="With --epic: the Slice this Epic tracks.")
+    sp.add_argument(
+        "--epic",
+        help="The Bolt's wrapper Epic key; with --slice, that Slice's Epic. Turns Jira on.",
+    )
+    sp.add_argument("--slice", help="With --epic: the Slice this Epic is for.")
     sp.add_argument("--unit", help="With --story or --done.")
     sp.add_argument("--story", help="The unit's Story key.")
     sp.add_argument("--done", action="store_true", help="The unit's Story is Done.")

@@ -18,6 +18,21 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   order Slices by their dependencies and Units by theirs, offer a blocked Unit only when
   nothing unblocked is left, and show each Unit's Slice and why it waits.
 
+### Added
+
+- **A Bolt has one wrapper Epic and every Slice an Epic of its own, and `slice --ready`
+  enforces the filing.** A Unit's Story goes under its Slice's Epic, never directly under
+  the wrapper; a single-Slice Bolt needs only the Bolt's Epic. The old "one Epic per Bolt"
+  left every Slice's Stories in one Epic, and a session that changed this left it
+  uncommitted, so other machines kept the old rule. With Jira not off and more than one
+  non-cancelled Slice: `slice --ready <s>` refuses until Slice `<s>` has an Epic
+  (`jira --slice <s> --epic KEY`) and every live Unit of it a Story; `decide` and `step`
+  on a Unit's Construction stage refuse while its Slice has no Epic; `status` and `next`
+  name what filing a ready Slice still lacks; `jira --epic` is shown as the wrapper once
+  Slices have Epics. Filing is the last step of a Slice's Inception
+  (`crv-aidlc-inception/references/jira-handoff.md`). A Bolt that already has ready
+  Slices without Epics is refused at its next Construction step: file them or turn Jira off.
+
 ## [0.2.1] — 2026-11-30
 
 ### Added
