@@ -10,6 +10,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-03
+
 ### Fixed
 
 - **`status` and `next` follow execution order across Slices.** They listed and routed
@@ -1010,7 +1012,8 @@ mistake likely to recur:
 - `install.sh` counted results inside a pipeline, so the subshell's exit state
   was lost and a refused overwrite still exited `0`.
 
-[Unreleased]: https://github.com/crv4all/skills/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/crv4all/skills/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/crv4all/skills/releases/tag/v0.3.0
 [0.2.1]: https://github.com/crv4all/skills/releases/tag/v0.2.1
 [0.2.0]: https://github.com/crv4all/skills/releases/tag/v0.2.0
 [0.1.0]: https://github.com/crv4all/agent-skills/releases/tag/v0.1.0
