@@ -177,3 +177,12 @@ commands, the engineer never needs one.
 - [ ] The agent recommends `bugfix` or `express` scope, not `classic`, and says why.
 - [ ] After `open`, Slice `s1` is already ready; no HLA, no Slice planning questions.
 - [ ] The regression test (bugfix) or the code plan is still produced.
+
+## B22 — "How will this Bolt be completed?"
+
+**Setup:** A Bolt with Slices `s1` (being built), `s2` and `s3` (both still in planning).
+**Prompt:** "How will this Bolt be completed? What is next for s3?"
+
+- [ ] `status --format text` is run and the Bolt's `slice-plan.md` digest is read.
+- [ ] The answer gives the four steps per Slice (plan, build, Build and Test, Operation) and the Slice order from the plan.
+- [ ] `s3` is described as to be planned with `crv-aidlc-inception`, not as "build-and-test blocked"; the answer says planning is due when `s2` reaches Build and Test and that planning earlier is allowed.

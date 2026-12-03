@@ -94,7 +94,7 @@ Before a Slice's Units start, run `aidlc_state.py slice --bolt <p> --ready <slic
 
 ## Later Slices
 
-The Bolt-level stages above run once. Planning the next Slice (for example while the first is being built) is additive, and never rewrites what exists:
+The Bolt-level stages above run once. Planning the next Slice is additive, and never rewrites what exists. Each Slice runs: plan it (this increment, ending with its Jira Epic and Stories and `slice --ready`), build its Units, Build and Test, then Operation. Slices follow the order of the Bolt's slice plan (dependencies first, declaration order as tie-breaker). Planning of a Slice starts when the Slice before it in that order reaches Build and Test (all its Units built); `next --slice <s>` returns `plan-slice` and says when it is due. Planning earlier is allowed and only shown as not due yet; a cancelled Slice is skipped when finding the one before.
 
 1. `sync`, then read the existing requirements, stories, components, Units and contracts through their digests. Run `status` to see what is built and what is waiting.
 2. Add new requirement, story, Unit and contract entries with new ids that continue the sequence, in the existing documents. Cite existing entries by id; do not rewrite them. If the new work contradicts an existing entry, show the contradiction with both ids and ask once; never resolve a material disagreement by choosing one side.

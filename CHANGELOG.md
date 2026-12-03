@@ -22,6 +22,15 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`next` tells a session to plan a Slice, and when.** `next --slice <s>` for a Slice
+  still in planning answered `build-and-test` blocked by "slice is not ready", which says
+  nothing about what to do. It now returns `plan-slice` for `crv-aidlc-inception`
+  (Later Slices). Planning of a Slice is due when the Slice before it, in execution order
+  and skipping cancelled ones, reaches Build and Test; earlier is shown as not due yet and
+  never refused. Bolt-level `next` adds `plan_next` once a later Slice is due, `status`
+  words each planning Slice "plan now" or "plan when sN reaches Build and Test", and
+  `crv-aidlc` answers "how will this Bolt be completed" with the four-step cycle per Slice.
+
 - **A Bolt has one wrapper Epic and every Slice an Epic of its own, and `slice --ready`
   enforces the filing.** A Unit's Story goes under its Slice's Epic, never directly under
   the wrapper; a single-Slice Bolt needs only the Bolt's Epic. The old "one Epic per Bolt"
