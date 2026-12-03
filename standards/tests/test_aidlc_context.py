@@ -403,6 +403,9 @@ def test_a_slice_relies_on_what_its_units_rely_on(bolt: Bolt) -> None:
             "t",
         )
         assert bolt.run("decide", *args)[0] == 0
+    assert (
+        bolt.run("slice", "--ready", "s1", "--note", "t")[0] == 0
+    )  # a planned Slice routes to Build and Test
     rewrite(bolt, DECISIONS, "Use queues", "Use streams")
     code, data, _ = bolt.run("context", "--slice", "s1")
     assert code == 0 and changed(data["reports"][0]) == {"D10": "changed"}

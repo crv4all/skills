@@ -1089,11 +1089,79 @@ def slice_waits(state: dict[str, Any], catalog: list[dict[str, Any]], sid: str) 
     return waits + slice_dep_waits(state, catalog, sid)
 
 
+PLAN_REFERENCE = "SKILL.md#later-slices"
+BUILT_STATES = ("built", "verified", "released")
+
+
+def plan_predecessor(state: dict[str, Any], sid: str) -> Optional[str]:
+    """The non-cancelled Slice before ``sid`` in execution order, or ``None`` for the first."""
+    before: Optional[str] = None
+    for s in ordered_slices(state):
+        if s["id"] == sid:
+            return before
+        if not slice_cancelled(state, s["id"]):
+            before = s["id"]
+    return None
+
+
+def plan_wait(state: dict[str, Any], catalog: list[dict[str, Any]], sid: str) -> Optional[str]:
+    """Why planning of ``sid`` is not due yet, or ``None`` when it is. Report only."""
+    before = plan_predecessor(state, sid)
+    if before is None or slice_status(state, catalog, before) in BUILT_STATES:
+        return None
+    return f"planning is due when slice {before} reaches Build and Test"
+
+
+def plan_note(state: dict[str, Any], catalog: list[dict[str, Any]], sid: str) -> str:
+    """The status wording for a Slice still being planned."""
+    before = plan_predecessor(state, sid)
+    if plan_wait(state, catalog, sid) is None:
+        return "plan now"
+    return f"plan when {before} reaches Build and Test"
+
+
+def plan_slice_result(
+    state: dict[str, Any], catalog: list[dict[str, Any]], sid: str
+) -> dict[str, Any]:
+    wait = plan_wait(state, catalog, sid)
+    result: dict[str, Any] = {
+        "done": False,
+        "stage": None,
+        "unit": None,
+        "slice": sid,
+        "action": "plan-slice",
+        "skill": "crv-aidlc-inception",
+        "reference": PLAN_REFERENCE,
+        "blocked_by": [],
+        "due": wait is None,
+    }
+    if wait:
+        result["wait"] = wait
+    return result
+
+
+def plan_next(state: dict[str, Any], catalog: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """The next later Slice to plan, once it is due; ``None`` otherwise. It sits next to the
+    current work and never replaces it."""
+    for s in ordered_slices(state):
+        sid = s["id"]
+        if slice_cancelled(state, sid) or slice_status(state, catalog, sid) != "planning":
+            continue
+        if plan_predecessor(state, sid) is None or plan_wait(state, catalog, sid):
+            return None  # the earliest Slice in planning is not a later Slice, or not due
+        result = plan_slice_result(state, catalog, sid)
+        result["message"] = f"plan slice {sid} next"
+        return result
+    return None
+
+
 def next_for_slice(
     bolt: Optional[Path], state: dict[str, Any], catalog: list[dict[str, Any]], sid: str
 ) -> dict[str, Any]:
     """``next`` for one Slice: its first open stage and what it waits for."""
     find_slice(state, sid)
+    if not slice_cancelled(state, sid) and slice_status(state, catalog, sid) == "planning":
+        return plan_slice_result(state, catalog, sid)
     item = slice_slot(state, catalog, sid)
     if slice_cancelled(state, sid):
         item = None  # nothing is left to do for it
@@ -1191,7 +1259,11 @@ def cmd_next(
         slice_rows_ = [next_for_slice(bolt, state, catalog, sid) for sid in owned]
         return {"ok": True, "actor": who, "units": rows, "slices": slice_rows_}
     nxt = compute_next(state, catalog, bolt)
-    return {"ok": True, **with_context(bolt, state, catalog, nxt)}
+    result = {"ok": True, **with_context(bolt, state, catalog, nxt)}
+    later = plan_next(state, catalog)
+    if later:
+        result["plan_next"] = later
+    return result
 
 
 def cmd_brief(
@@ -1325,7 +1397,8 @@ def describe_next(nxt: dict[str, Any]) -> str:
             (
                 "slices",
                 [
-                    f"slice {r['slice']}: " + ("waiting" if r["blocked_by"] else r["stage"])
+                    f"slice {r['slice']}: "
+                    + ("waiting" if r["blocked_by"] else r["stage"] or r["action"])
                     for r in nxt["slices"]
                 ],
             )
@@ -1981,6 +2054,7 @@ def cmd_status(
     facts["unit_details"] = details
     slice_rows = [slice_row(bolt, state, catalog, s["id"]) for s in ordered_slices(state)]
     facts["slice_details"] = slice_rows
+    facts["plan_next"] = plan_next(state, catalog)
     contributions = contribution_rows(bolt)
     facts["contributions"] = contributions
     facts["context"] = changes
@@ -4294,6 +4368,7 @@ def slice_row(
     units = slice_units(state, sid)
     item = slice_slot(state, catalog, sid)
     verdict = ((record.get("stages") or {}).get("build-and-test") or {}).get("verdict")
+    status = slice_status(state, catalog, sid)
     if not verdict and item is not None and not slice_cancelled(state, sid):
         verdict = open_verdict(bolt, state, item, sid)
     return {
@@ -4302,13 +4377,14 @@ def slice_row(
         "owner": record.get("owner"),
         "epic": record.get("epic"),
         "jira_missing": slice_jira_missing(state, sid) if record.get("ready") else [],
-        "status": slice_status(state, catalog, sid),
+        "status": status,
         "units_done": sum(1 for u in units if unit_slot(state, catalog, u["id"]) is None),
         "units_total": len(units),
         "open_gaps": len((record.get("ready") or {}).get("gaps") or []),
         "waits": slice_dep_waits(state, catalog, sid),
         "verification_skipped": verification_skipped(catalog, record.get("stages"), True),
         "verdict": verdict,
+        "plan": plan_note(state, catalog, sid) if status == "planning" else None,
     }
 
 
@@ -4319,6 +4395,8 @@ def slice_line(row: dict[str, Any]) -> str:
         parts.append(f"epic {row['epic']}")
     parts.append(f"{row['units_done']}/{row['units_total']} units")
     parts.extend(row["waits"])
+    if row.get("plan"):
+        parts.append(row["plan"])
     if row.get("jira_missing"):
         parts.append("Jira filing missing: " + " and ".join(row["jira_missing"]))
     if row["verdict"]:
