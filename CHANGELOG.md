@@ -10,6 +10,17 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-11-30
+
+### Added
+
+- **A Bolt records where each target repository is cloned from, and clones the missing
+  ones.** `open --target` and `target --add` store origin's clone address as `remote` in
+  the target record when it is a URL another machine can use (never a local folder).
+  `workspace --clone` clones each target that is missing on this machine next to the
+  planning repo from that address, and reports a target without one with what to do. A
+  Bolt opened before this records its addresses with `target --add name=path` once.
+
 ## [0.2.0] — 2026-11-29
 
 ### Fixed
@@ -976,6 +987,7 @@ mistake likely to recur:
 - `install.sh` counted results inside a pipeline, so the subshell's exit state
   was lost and a refused overwrite still exited `0`.
 
-[Unreleased]: https://github.com/crv4all/skills/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/crv4all/skills/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/crv4all/skills/releases/tag/v0.2.1
 [0.2.0]: https://github.com/crv4all/skills/releases/tag/v0.2.0
 [0.1.0]: https://github.com/crv4all/agent-skills/releases/tag/v0.1.0

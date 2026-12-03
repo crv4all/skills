@@ -67,7 +67,8 @@ EPILOG = """commands:
   contribution record where an architecture contribution stands
               --bolt P --concern C --status draft|proposed|merged [--note "one line"]
   codekb-status is the code knowledge fresh --bolt P
-  workspace   workspace file, checkouts  --bolt P [--extra name=path]... [--fetch] [--out F]
+  workspace   workspace file, checkouts  --bolt P [--extra name=path]... [--fetch] [--clone]
+              [--out F]
   target      add or drop a target       --bolt P --add name=path | --remove NAME
   jira        record Jira keys           --bolt P --epic K | --unit U --story K | --unit U --done
                                          [--pr URL] | --off --reason R | --on
@@ -202,6 +203,10 @@ TABLE_ROW = re.compile(r"^\s*\|")
 DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}-")
 WORKSPACE_SUFFIX = ".code-workspace"
 FETCH_TIMEOUT = 20
+CLONE_TIMEOUT = 600  # seconds for one clone of a missing target
+# A clone address another machine can use: a URL or scp-like user@host:path, never a
+# local folder (a test origin or a path on one machine).
+SHARED_REMOTE = re.compile(r"^(?:[a-z][a-z0-9+.-]*://|[^/\s:@]+@[^/\s:]+:)", re.IGNORECASE)
 # A fetch must never wait for a passphrase or a password: nobody is at the keyboard.
 FETCH_ENV = {
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o ConnectTimeout=15",
@@ -1250,13 +1255,23 @@ def existing_dir(raw: str, what: str) -> Path:
 def make_target(spec: str, flag: str) -> tuple[dict[str, Any], str, Path]:
     """A classified target record from ``name=path``, the rule that matched and the path.
 
-    The record holds no path: where the repository lives is per machine.
+    The record holds no path: where the repository lives is per machine. It holds the
+    clone address (``remote``) when origin has a shared one, so another machine can clone it.
     """
     name, raw = parse_pair(spec, flag)
     path = existing_dir(raw, f"target for '{name}'")
     kind, rule = classify(path)
-    record = {"repo": name, "kind": kind, "codekb_commit": None}
+    record: dict[str, Any] = {"repo": name, "kind": kind, "codekb_commit": None}
+    remote = shared_remote(path)
+    if remote:
+        record["remote"] = remote
     return record, f"{name}: {kind} ({rule})", path
+
+
+def shared_remote(path: Path) -> Optional[str]:
+    """Origin's clone address when another machine can use it, else ``None``."""
+    url = (git(path, "remote", "get-url", "origin") or "").strip()
+    return url if SHARED_REMOTE.match(url) else None
 
 
 def cmd_open(args: argparse.Namespace, catalog: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1564,7 +1579,54 @@ def write_workspace(
     }
 
 
+def clone_missing(bolt: Path, state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Clone each target found nowhere on this machine next to the planning repo.
+
+    Only from the clone address recorded in the Bolt; a target with none is reported, not
+    guessed. Nothing that exists is touched.
+    """
+    root = planning_root(bolt)
+    rows: list[dict[str, Any]] = []
+    for target in state["targets"]:
+        name = target["repo"]
+        if resolve_repo(root, name, target.get("path")) is not None:
+            continue
+        where = sibling(root, name)
+        row: dict[str, Any] = {"repo": name, "path": str(where), "cloned": False}
+        remote = target.get("remote")
+        if not remote:
+            row["note"] = (
+                "no clone address recorded: get it from the repository owner, clone it here, "
+                f"then run target --add {name}=<path> so the Bolt records it"
+            )
+            rows.append(row)
+            continue
+        try:
+            done = subprocess.run(
+                ["git", "clone", "--quiet", remote, str(where)],
+                capture_output=True,
+                text=True,
+                timeout=CLONE_TIMEOUT,
+                check=False,
+                stdin=subprocess.DEVNULL,
+                env={**os.environ, **FETCH_ENV},
+            )
+        except subprocess.TimeoutExpired:
+            row["error"] = f"git clone timed out after {CLONE_TIMEOUT} s"
+        except (OSError, subprocess.SubprocessError) as exc:
+            row["error"] = f"git clone could not run: {exc}"
+        else:
+            if done.returncode == 0:
+                row["cloned"] = True
+            else:
+                lines = [line.strip() for line in done.stderr.splitlines() if line.strip()]
+                row["error"] = (lines[-1] if lines else f"git clone exited {done.returncode}")[:300]
+        rows.append(row)
+    return rows
+
+
 def cmd_workspace(bolt: Path, state: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
+    cloned = clone_missing(bolt, state) if args.clone else None
     if args.extra:
         require_open(state)
         current = extras(bolt, state)
@@ -1595,7 +1657,10 @@ def cmd_workspace(bolt: Path, state: dict[str, Any], args: argparse.Namespace) -
         write_state(bolt, state)
         log_event(bolt, "workspace", "", "", "; ".join(changes))
     out = Path(args.out).expanduser() if args.out else None
-    return {"ok": True, **write_workspace(bolt, state, out, fetch=args.fetch)}
+    result = {"ok": True, **write_workspace(bolt, state, out, fetch=args.fetch)}
+    if cloned is not None:
+        result["cloned"] = cloned
+    return result
 
 
 def sync_reverse_engineering(
@@ -1628,6 +1693,8 @@ def cmd_target(
         if old is not None:
             if resolve_repo(root, old["repo"], old.get("path")) == path:
                 record["codekb_commit"] = old.get("codekb_commit")
+            if "remote" not in record and old.get("remote"):
+                record["remote"] = old["remote"]
             targets = [record if t["repo"] == record["repo"] else t for t in targets]
         else:
             targets.append(record)
@@ -5367,6 +5434,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--fetch",
         action="store_true",
         help=f"git fetch origin per repository first ({FETCH_TIMEOUT} s each, no prompts).",
+    )
+    sp.add_argument(
+        "--clone",
+        action="store_true",
+        help="Clone each target missing on this machine next to the planning repo, from the "
+        "clone address the Bolt recorded.",
     )
     sp.add_argument("--out", help="Workspace file (default: <bolt>/<id>.code-workspace).")
 

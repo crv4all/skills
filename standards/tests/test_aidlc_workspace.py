@@ -371,3 +371,43 @@ def test_an_old_state_moves_its_paths_on_the_next_change(world: dict[str, Path])
     assert local["paths"] == {"svc": str(far.resolve())}  # the registry is a sibling
     assert local["extra"]["2026-01-05-demo"][0]["name"] == "docs"
     assert sum("| portable |" in line for line in log_lines(bolt)) == 1
+
+
+# --- clone addresses ---------------------------------------------------------
+
+
+def test_a_shared_clone_address_is_recorded_and_a_local_one_is_not(
+    world: dict[str, Path],
+) -> None:
+    url = f"file://{world['origin']}"
+    git(world["svc"], "remote", "set-url", "origin", url)
+    bolt, _ = open_bolt(world["root"], "--target", f"svc={world['svc']}")
+    assert state(bolt)["targets"][0]["remote"] == url
+    git(world["svc"], "remote", "set-url", "origin", str(world["origin"]))  # a local folder
+    assert run("target", "--bolt", str(bolt), "--add", f"svc={world['svc']}")[0] == 0
+    assert state(bolt)["targets"][0]["remote"] == url  # kept from before, never the folder
+
+
+def test_clone_brings_a_missing_target_next_to_the_planning_repo(
+    world: dict[str, Path],
+) -> None:
+    git(world["svc"], "remote", "set-url", "origin", f"file://{world['origin']}")
+    bolt, _ = open_bolt(world["root"], "--target", f"svc={world['svc']}")
+    world["svc"].rename(world["base"] / "svc-gone")
+    code, data = run("workspace", "--bolt", str(bolt))
+    assert code == 0 and "cloned" not in data and not checkout(data, "svc")["exists"]
+    code, data = run("workspace", "--bolt", str(bolt), "--clone")
+    assert code == 0 and data["cloned"] == [
+        {"repo": "svc", "path": str(world["base"] / "svc"), "cloned": True}
+    ]
+    assert checkout(data, "svc")["exists"] and checkout(data, "svc")["next_to_planning"]
+    assert run("workspace", "--bolt", str(bolt), "--clone")[1]["cloned"] == []  # present now
+
+
+def test_clone_without_an_address_says_what_to_do(world: dict[str, Path]) -> None:
+    bolt, _ = open_bolt(world["root"], "--target", f"svc={world['svc']}")  # local origin
+    world["svc"].rename(world["base"] / "svc-gone")
+    code, data = run("workspace", "--bolt", str(bolt), "--clone")
+    row = data["cloned"][0]
+    assert code == 0 and not row["cloned"] and "target --add svc=" in row["note"]
+    assert not (world["base"] / "svc").exists()
