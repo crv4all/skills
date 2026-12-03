@@ -232,7 +232,10 @@ def test_status_and_overview_show_one_line_per_slice(bolt: Bolt) -> None:
     text = bolt.run("status", "--format", "text")[2]
     lines = [line for line in text.splitlines() if line.startswith("  slice ")]
     assert lines[0] == "  slice s1 | - | Ana | building | 1/2 units"
-    assert lines[1] == "  slice s2 | - | - | planning | 0/1 units | waits for slice s1 (verified)"
+    assert lines[1] == (
+        "  slice s2 | - | - | planning | 0/1 units | waits for slice s1 (verified)"
+        " | plan when s1 reaches Build and Test"
+    )
     overview = subprocess.run(
         [sys.executable, str(SCRIPT), "overview", "--root", str(bolt.root), "--format", "text"],
         capture_output=True, text=True, timeout=60,

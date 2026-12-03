@@ -70,7 +70,8 @@ EPILOG = """commands:
   workspace   workspace file, checkouts  --bolt P [--extra name=path]... [--fetch] [--clone]
               [--out F]
   target      add or drop a target       --bolt P --add name=path | --remove NAME
-  jira        record Jira keys           --bolt P --epic K | --unit U --story K | --unit U --done
+  jira        record Jira keys           --bolt P --epic K (wrapper) | --slice S --epic K (the
+                                         Slice's Epic) | --unit U --story K | --unit U --done
                                          [--pr URL] | --off --reason R | --on
   park/unpark hand-over note             --bolt P --note N
   close       close the bolt          --bolt P --status complete|superseded|archived
@@ -732,8 +733,74 @@ def get_record(state: dict[str, Any], stage: dict[str, Any], unit: Optional[str]
 Slot = tuple[dict[str, Any], Optional[str]]
 
 
+def ordered_slices(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Slices in execution order: dependencies first, declaration order as tie-breaker."""
+    slices = list(state.get("slices", []))
+    by_id = {s["id"]: (idx, s) for idx, s in enumerate(slices)}
+    indeg: dict[str, int] = {s["id"]: 0 for s in slices}
+    edges: dict[str, list[str]] = {s["id"]: [] for s in slices}
+    for s in slices:
+        sid = s["id"]
+        for dep in s.get("depends_on") or []:
+            if dep in by_id and dep != sid:
+                edges[dep].append(sid)
+                indeg[sid] += 1
+    ready = [sid for sid, deg in indeg.items() if deg == 0]
+    ordered: list[dict[str, Any]] = []
+    while ready:
+        ready.sort(key=lambda sid: by_id[sid][0])
+        sid = ready.pop(0)
+        ordered.append(by_id[sid][1])
+        for nxt in edges[sid]:
+            indeg[nxt] -= 1
+            if indeg[nxt] == 0:
+                ready.append(nxt)
+    if len(ordered) < len(slices):  # cycle fallback: keep any remaining in declaration order
+        seen = {s["id"] for s in ordered}
+        ordered.extend(s for s in slices if s["id"] not in seen)
+    return ordered
+
+
+def ordered_live_units(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Live Units in execution order: dependencies, then Slice order, then declaration order."""
+    units = live_units(state)
+    slice_rank = {s["id"]: idx for idx, s in enumerate(ordered_slices(state))}
+    no_slice = len(slice_rank)
+    by_id = {u["id"]: (idx, u) for idx, u in enumerate(units)}
+    indeg: dict[str, int] = {u["id"]: 0 for u in units}
+    edges: dict[str, list[str]] = {u["id"]: [] for u in units}
+    for u in units:
+        uid = u["id"]
+        for dep in u.get("depends_on") or []:
+            if dep.get("on", "done") == "contract":
+                continue
+            other = dep["unit"]
+            if other in by_id and other != uid:
+                edges[other].append(uid)
+                indeg[uid] += 1
+
+    def rank(uid: str) -> tuple[int, int]:
+        idx, u = by_id[uid]
+        return (slice_rank.get(u.get("slice") or "", no_slice), idx)
+
+    ready = [uid for uid, deg in indeg.items() if deg == 0]
+    ordered: list[dict[str, Any]] = []
+    while ready:
+        ready.sort(key=rank)
+        uid = ready.pop(0)
+        ordered.append(by_id[uid][1])
+        for nxt in edges[uid]:
+            indeg[nxt] -= 1
+            if indeg[nxt] == 0:
+                ready.append(nxt)
+    if len(ordered) < len(units):  # cycle fallback: keep any remaining in declaration order
+        seen = {u["id"] for u in ordered}
+        ordered.extend(u for u in units if u["id"] not in seen)
+    return ordered
+
+
 def slots(state: dict[str, Any], catalog: list[dict[str, Any]]) -> list[Slot]:
-    """Every (stage, unit or slice) in working order; per-unit stages run unit by unit and
+    """Every (stage, unit or slice) in execution order; per-unit stages run unit by unit and
     per-Slice stages Slice by Slice."""
     result: list[Slot] = []
     expanded: set[str] = set()
@@ -745,9 +812,9 @@ def slots(state: dict[str, Any], catalog: list[dict[str, Any]]) -> list[Slot]:
             expanded.add(kind)
             group = [sub for sub in catalog if sub.get(kind)]
             if kind == "per_unit":
-                owners, empty = live_units(state), not state["units"]
+                owners, empty = ordered_live_units(state), not state["units"]
             else:  # a Slice whose Units are all cancelled has nothing left to build or test
-                owners = [s for s in state["slices"] if not slice_cancelled(state, s["id"])]
+                owners = [s for s in ordered_slices(state) if not slice_cancelled(state, s["id"])]
                 empty = not state["slices"]
             if not owners and empty:  # the "no Units yet" placeholder: only when none exist
                 result.append((group[0], None))
@@ -781,6 +848,37 @@ def story_missing(state: dict[str, Any], unit: str) -> bool:
     return not find_unit(state, unit).get("story")
 
 
+def per_slice_epics(state: dict[str, Any]) -> bool:
+    """True when each Slice needs an Epic of its own under the Bolt's wrapper Epic: Jira is
+    not off and the Bolt has more than one Slice that is not cancelled. A single-Slice Bolt
+    needs only the Bolt's Epic."""
+    if state["jira"]["mode"] == "off":
+        return False
+    return sum(1 for s in state["slices"] if not slice_cancelled(state, s["id"])) > 1
+
+
+def slice_epic_missing(state: dict[str, Any], sid: str) -> bool:
+    return per_slice_epics(state) and not find_slice(state, sid).get("epic")
+
+
+def slice_stories_missing(state: dict[str, Any], sid: str) -> list[str]:
+    """The live Units of the Slice with no Story recorded, when Slices have Epics."""
+    if not per_slice_epics(state):
+        return []
+    return [u["id"] for u in slice_units(state, sid) if not u.get("story")]
+
+
+def slice_jira_missing(state: dict[str, Any], sid: str) -> list[str]:
+    """What filing still lacks for a Slice, as short phrases; empty when nothing does."""
+    missing = []
+    if slice_epic_missing(state, sid):
+        missing.append("its Epic")
+    stories = slice_stories_missing(state, sid)
+    if stories:
+        missing.append("Stories for " + ", ".join(stories))
+    return missing
+
+
 def slot_next(
     state: dict[str, Any],
     item: dict[str, Any],
@@ -804,26 +902,70 @@ def slot_next(
             blocked = "there is no Slice yet; add one with `slice --add`"
         return {**base, "step": None, "action": "load-units", "blocked": blocked}
     base["step"] = record["step"]
+    jira_hint = jira_filing_hint(state, item, unit)
     if record["decision"] == "pending":
         hint: dict[str, Any] = {"runs_when": item.get("runs_when", "")}
         if unit:
             hint["unit_kind"] = find_unit(state, unit).get("kind")
+        if jira_hint:
+            hint["jira"] = jira_hint
         return {**base, "action": "decide", **hint}
     action = ACTIONS[record["step"]]
     if action == "ask" and not item["questions"]:
         action = "produce"
     result = {**base, "action": action}
-    if unit and is_construction_unit_stage(item) and story_missing(state, unit):
-        result["jira"] = (
+    if jira_hint:
+        result["jira"] = jira_hint
+    return result
+
+
+def jira_filing_hint(
+    state: dict[str, Any], item: dict[str, Any], unit: Optional[str]
+) -> Optional[str]:
+    """What Jira filing a Unit's Construction stage waits for, or ``None``."""
+    if not unit or not is_construction_unit_stage(item):
+        return None
+    sid = str(find_unit(state, unit).get("slice") or "")
+    if sid and slice_epic_missing(state, sid):
+        return (
+            f"slice {sid} has no Epic: file it, then `jira --slice {sid} --epic KEY`, "
+            "or `jira --off --reason`."
+        )
+    if story_missing(state, unit):
+        return (
             f"unit {unit} has no Jira story: file it, then `jira --unit {unit} --story KEY`, "
             "or `jira --off --reason`."
         )
-    return result
+    return None
+
+
+def slot_is_blocked(
+    state: dict[str, Any],
+    catalog: list[dict[str, Any]],
+    item: dict[str, Any],
+    owner: Optional[str],
+) -> bool:
+    """True when a per-unit or per-Slice slot cannot run yet due to dependencies or readiness."""
+    if owner is None:
+        return False
+    if item["per_unit"]:
+        if blocked_by(state, catalog, owner):
+            return True
+        mine = next(
+            (s for s in state["slices"] if s["id"] == find_unit(state, owner).get("slice")), None
+        )
+        if mine is None:
+            return False
+        return (not mine.get("ready")) or bool(slice_dep_waits(state, catalog, mine["id"]))
+    if is_slice_stage(item):
+        return bool(slice_waits(state, catalog, owner))
+    return False
 
 
 def compute_next(
     state: dict[str, Any], catalog: list[dict[str, Any]], bolt: Optional[Path] = None
 ) -> dict[str, Any]:
+    fallback: Optional[tuple[dict[str, Any], Optional[str], Optional[dict[str, Any]]]] = None
     for item, unit in slots(state, catalog):
         record = slot_record(state, item, unit)
         if is_done(record):
@@ -831,12 +973,12 @@ def compute_next(
         if is_split(state) and (item["per_unit"] or is_slice_stage(item)) and unit is not None:
             rows = [
                 next_for_unit(bolt, state, catalog, u["id"])
-                for u in live_units(state)
+                for u in ordered_live_units(state)
                 if unit_slot(state, catalog, u["id"]) is not None
             ]
             slice_rows_ = [
                 next_for_slice(bolt, state, catalog, s["id"])
-                for s in state["slices"]
+                for s in ordered_slices(state)
                 if slice_slot(state, catalog, s["id"]) is not None
             ]
             return {
@@ -847,7 +989,14 @@ def compute_next(
                 "units": rows,
                 "slices": slice_rows_,
             }
-        return slot_next(state, item, unit, record)
+        if not item["per_unit"] and not is_slice_stage(item):
+            return slot_next(state, item, unit, record)
+        if fallback is None:
+            fallback = (item, unit, record)
+        if not slot_is_blocked(state, catalog, item, unit):
+            return slot_next(state, item, unit, record)
+    if fallback is not None:
+        return slot_next(state, *fallback)
     return {"done": True, "stage": None, "unit": None, "action": "close"}
 
 
@@ -940,11 +1089,79 @@ def slice_waits(state: dict[str, Any], catalog: list[dict[str, Any]], sid: str) 
     return waits + slice_dep_waits(state, catalog, sid)
 
 
+PLAN_REFERENCE = "SKILL.md#later-slices"
+BUILT_STATES = ("built", "verified", "released")
+
+
+def plan_predecessor(state: dict[str, Any], sid: str) -> Optional[str]:
+    """The non-cancelled Slice before ``sid`` in execution order, or ``None`` for the first."""
+    before: Optional[str] = None
+    for s in ordered_slices(state):
+        if s["id"] == sid:
+            return before
+        if not slice_cancelled(state, s["id"]):
+            before = s["id"]
+    return None
+
+
+def plan_wait(state: dict[str, Any], catalog: list[dict[str, Any]], sid: str) -> Optional[str]:
+    """Why planning of ``sid`` is not due yet, or ``None`` when it is. Report only."""
+    before = plan_predecessor(state, sid)
+    if before is None or slice_status(state, catalog, before) in BUILT_STATES:
+        return None
+    return f"planning is due when slice {before} reaches Build and Test"
+
+
+def plan_note(state: dict[str, Any], catalog: list[dict[str, Any]], sid: str) -> str:
+    """The status wording for a Slice still being planned."""
+    before = plan_predecessor(state, sid)
+    if plan_wait(state, catalog, sid) is None:
+        return "plan now"
+    return f"plan when {before} reaches Build and Test"
+
+
+def plan_slice_result(
+    state: dict[str, Any], catalog: list[dict[str, Any]], sid: str
+) -> dict[str, Any]:
+    wait = plan_wait(state, catalog, sid)
+    result: dict[str, Any] = {
+        "done": False,
+        "stage": None,
+        "unit": None,
+        "slice": sid,
+        "action": "plan-slice",
+        "skill": "crv-aidlc-inception",
+        "reference": PLAN_REFERENCE,
+        "blocked_by": [],
+        "due": wait is None,
+    }
+    if wait:
+        result["wait"] = wait
+    return result
+
+
+def plan_next(state: dict[str, Any], catalog: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """The next later Slice to plan, once it is due; ``None`` otherwise. It sits next to the
+    current work and never replaces it."""
+    for s in ordered_slices(state):
+        sid = s["id"]
+        if slice_cancelled(state, sid) or slice_status(state, catalog, sid) != "planning":
+            continue
+        if plan_predecessor(state, sid) is None or plan_wait(state, catalog, sid):
+            return None  # the earliest Slice in planning is not a later Slice, or not due
+        result = plan_slice_result(state, catalog, sid)
+        result["message"] = f"plan slice {sid} next"
+        return result
+    return None
+
+
 def next_for_slice(
     bolt: Optional[Path], state: dict[str, Any], catalog: list[dict[str, Any]], sid: str
 ) -> dict[str, Any]:
     """``next`` for one Slice: its first open stage and what it waits for."""
     find_slice(state, sid)
+    if not slice_cancelled(state, sid) and slice_status(state, catalog, sid) == "planning":
+        return plan_slice_result(state, catalog, sid)
     item = slice_slot(state, catalog, sid)
     if slice_cancelled(state, sid):
         item = None  # nothing is left to do for it
@@ -997,6 +1214,10 @@ def next_for_unit(
         result["blocked"] = waits_sentence(waiting)
     elif mine is not None and not mine.get("ready"):
         result["blocked"] = f"slice {mine['id']} is not ready"
+    elif mine is not None:
+        dep_waits = slice_dep_waits(state, catalog, mine["id"])
+        if dep_waits:
+            result["blocked"] = "; ".join(dep_waits)
     return with_context(bolt, state, catalog, result)
 
 
@@ -1038,7 +1259,11 @@ def cmd_next(
         slice_rows_ = [next_for_slice(bolt, state, catalog, sid) for sid in owned]
         return {"ok": True, "actor": who, "units": rows, "slices": slice_rows_}
     nxt = compute_next(state, catalog, bolt)
-    return {"ok": True, **with_context(bolt, state, catalog, nxt)}
+    result = {"ok": True, **with_context(bolt, state, catalog, nxt)}
+    later = plan_next(state, catalog)
+    if later:
+        result["plan_next"] = later
+    return result
 
 
 def cmd_brief(
@@ -1172,7 +1397,8 @@ def describe_next(nxt: dict[str, Any]) -> str:
             (
                 "slices",
                 [
-                    f"slice {r['slice']}: " + ("waiting" if r["blocked_by"] else r["stage"])
+                    f"slice {r['slice']}: "
+                    + ("waiting" if r["blocked_by"] else r["stage"] or r["action"])
                     for r in nxt["slices"]
                 ],
             )
@@ -1742,9 +1968,11 @@ def phase_progress(state: dict[str, Any], catalog: list[dict[str, Any]]) -> dict
 
 
 def jira_facts(state: dict[str, Any]) -> dict[str, Any]:
-    units = state["units"]
+    units = live_units(state)
+    slice_epics = {s["id"]: s["epic"] for s in ordered_slices(state) if s.get("epic")}
     return {
         **state["jira"],
+        "slice_epics": slice_epics,
         "stories_filed": sum(1 for u in units if u.get("story")),
         "stories_done": sum(1 for u in units if u.get("story_done")),
         "units": len(units),
@@ -1755,8 +1983,16 @@ def jira_line(state: dict[str, Any]) -> str:
     jira = jira_facts(state)
     if jira["mode"] == "off":
         return f"Jira: off ({str(jira['reason'])[:80]})"
-    if jira["mode"] is None and not jira["epic"]:
+    slice_epics: dict[str, str] = jira["slice_epics"]
+    if jira["mode"] is None and not jira["epic"] and not slice_epics:
         return "Jira: not set"
+    if slice_epics:
+        epics_text = ", ".join(f"{sid}={key}" for sid, key in slice_epics.items())
+        prefix = f"wrapper epic {jira['epic']}, " if jira["epic"] else ""
+        return (
+            f"Jira: {prefix}slice epics {epics_text}, stories {jira['stories_filed']}/"
+            f"{jira['units']} filed, {jira['stories_done']} done"
+        )
     return (
         f"Jira: epic {jira['epic'] or 'none'}, stories {jira['stories_filed']}/{jira['units']}"
         f" filed, {jira['stories_done']} done"
@@ -1770,9 +2006,11 @@ def unit_detail(
     nxt = next_for_unit(bolt, state, catalog, unit_id)
     return {
         "id": unit_id,
+        "slice": unit.get("slice"),
         "owner": unit.get("owner"),
         "repo": unit.get("repo"),
         "blocked_by": nxt["blocked_by"],
+        "blocked": nxt.get("blocked"),
         "stage": nxt["stage"],
         "action": nxt["action"],
         "verification_skipped": verification_skipped(catalog, unit.get("stages"), False),
@@ -1783,9 +2021,17 @@ def unit_detail(
 def cmd_status(
     bolt: Path, state: dict[str, Any], catalog: list[dict[str, Any]], fmt: str
 ) -> dict[str, Any]:
-    nxt = compute_next(state, catalog)
+    nxt = compute_next(state, catalog, bolt)
     parked = bool(state.get("parked"))
     progress = phase_progress(state, catalog)
+    if state["status"] == "open":
+        current: dict[str, Any] = {"stage": nxt.get("stage"), "unit": nxt.get("unit")}
+        if nxt.get("slice"):
+            current["slice"] = nxt["slice"]
+        next_text = describe_next(nxt)
+    else:
+        current = state["current"]
+        next_text = state["next_action"]
     facts = {
         "id": state["id"],
         "title": state["title"],
@@ -1796,18 +2042,19 @@ def cmd_status(
         "phases": progress,
         "units": len(state["units"]),
         "slices": len(state["slices"]),
-        "current": state["current"],
+        "current": current,
         "step": nxt.get("step"),
         "action": "parked" if parked else nxt["action"],
-        "next_action": PARKED_NEXT if parked else state["next_action"],
+        "next_action": PARKED_NEXT if parked else next_text,
         "parked": state["parked"],
         "jira": jira_facts(state),
     }
-    details = [unit_detail(bolt, state, catalog, u["id"]) for u in live_units(state)]
+    details = [unit_detail(bolt, state, catalog, u["id"]) for u in ordered_live_units(state)]
     changes, completed = context_rows(bolt, state, catalog)
     facts["unit_details"] = details
-    slice_rows = [slice_row(bolt, state, catalog, s["id"]) for s in state["slices"]]
+    slice_rows = [slice_row(bolt, state, catalog, s["id"]) for s in ordered_slices(state)]
     facts["slice_details"] = slice_rows
+    facts["plan_next"] = plan_next(state, catalog)
     contributions = contribution_rows(bolt)
     facts["contributions"] = contributions
     facts["context"] = changes
@@ -1845,8 +2092,14 @@ def cmd_status(
             step = f"{row['stage']} (parked)"
         if row["verification_skipped"]:
             step += " (verification skipped)"
-        waits = f" | {waits_sentence(row['blocked_by'])}" if row["blocked_by"] else ""
-        lines.append(f"  {row['id']} | {row['owner'] or '-'} | {step}{waits}")
+        slice_tag = f" | {row['slice']}" if row.get("slice") else ""
+        if row["blocked_by"]:
+            waits = f" | {waits_sentence(row['blocked_by'])}"
+        elif row.get("blocked"):
+            waits = f" | {row['blocked']}"
+        else:
+            waits = ""
+        lines.append(f"  {row['id']} | {row['owner'] or '-'} | {step}{slice_tag}{waits}")
         if row["context_note"]:
             lines.append(f"    {row['context_note']}")
     lines.extend(slice_line(row) for row in slice_rows)
@@ -1870,7 +2123,7 @@ def cmd_status(
         lines.append(f"Current: {where_text(nxt)}, step {nxt['step']}{suffix}")
     if current_verdict:
         lines.append(f"Verdict: {current_verdict}")
-    lines.append(f"Next: {PARKED_NEXT if parked else state['next_action']}")
+    lines.append(f"Next: {PARKED_NEXT if parked else next_text}")
     if state["parked"]:
         lines.append(f"Parked: {parked_note(state)}")
     return {
@@ -2039,17 +2292,19 @@ def overview_row(bolt: Path, catalog: list[dict[str, Any]]) -> dict[str, Any]:
     for code, found in (("context-changed", changes), ("completed-work-affected", completed)):
         for row in found:
             problems.append({"code": code, "where": where_text(row), "message": report_text(row)})
-    for unit in live_units(state):
+    for unit in ordered_live_units(state):
         nxt = next_for_unit(bolt, state, catalog, unit["id"])
         open_unit = not nxt["done"]
         doing = "(parked)" if state.get("parked") else nxt["action"]
         units.append(
             {
                 "id": unit["id"],
+                "slice": unit.get("slice"),
                 "owner": unit.get("owner"),
                 "repo": unit.get("repo"),
                 "next": f"{nxt['stage']} {doing}" if open_unit else "done",
                 "blocked_by": nxt["blocked_by"],
+                "blocked": nxt.get("blocked"),
                 "story": unit.get("story"),
                 "pr": (unit.get("story_done") or {}).get("pr"),
             }
@@ -2078,7 +2333,7 @@ def overview_row(bolt: Path, catalog: list[dict[str, Any]]) -> dict[str, Any]:
         else describe_next(compute_next(state, catalog, bolt)),
         "parked": state.get("parked"),
         "units": units,
-        "slices": [slice_row(bolt, state, catalog, s["id"]) for s in state["slices"]],
+        "slices": [slice_row(bolt, state, catalog, s["id"]) for s in ordered_slices(state)],
         "context": changes,
         "completed_affected": completed,
         "contributions": contribution_rows(bolt),
@@ -2100,8 +2355,16 @@ def overview_text(rows: list[dict[str, Any]]) -> str:
         if row.get("parked"):
             lines.append(f"  parked: {parked_note(row)}")
         for unit in row["units"]:
-            waits = f" | {waits_sentence(unit['blocked_by'])}" if unit["blocked_by"] else ""
-            lines.append(f"  unit {unit['id']} | {unit['owner'] or '-'} | {unit['next']}{waits}")
+            slice_tag = f" | {unit['slice']}" if unit.get("slice") else ""
+            if unit["blocked_by"]:
+                waits = f" | {waits_sentence(unit['blocked_by'])}"
+            elif unit.get("blocked"):
+                waits = f" | {unit['blocked']}"
+            else:
+                waits = ""
+            lines.append(
+                f"  unit {unit['id']} | {unit['owner'] or '-'} | {unit['next']}{slice_tag}{waits}"
+            )
         lines.extend(slice_line(entry) for entry in row["slices"])
         lines.extend(f"  contribution {contribution_line(c)}" for c in row["contributions"])
         for item in row["not_verified"]:
@@ -4105,27 +4368,37 @@ def slice_row(
     units = slice_units(state, sid)
     item = slice_slot(state, catalog, sid)
     verdict = ((record.get("stages") or {}).get("build-and-test") or {}).get("verdict")
+    status = slice_status(state, catalog, sid)
     if not verdict and item is not None and not slice_cancelled(state, sid):
         verdict = open_verdict(bolt, state, item, sid)
     return {
         "id": sid,
         "name": record.get("name") or "",
         "owner": record.get("owner"),
-        "status": slice_status(state, catalog, sid),
+        "epic": record.get("epic"),
+        "jira_missing": slice_jira_missing(state, sid) if record.get("ready") else [],
+        "status": status,
         "units_done": sum(1 for u in units if unit_slot(state, catalog, u["id"]) is None),
         "units_total": len(units),
         "open_gaps": len((record.get("ready") or {}).get("gaps") or []),
         "waits": slice_dep_waits(state, catalog, sid),
         "verification_skipped": verification_skipped(catalog, record.get("stages"), True),
         "verdict": verdict,
+        "plan": plan_note(state, catalog, sid) if status == "planning" else None,
     }
 
 
 def slice_line(row: dict[str, Any]) -> str:
     status = row["status"] + (f", {row['open_gaps']} open gap(s)" if row["open_gaps"] else "")
     parts = [f"slice {row['id']}", row["name"] or "-", row["owner"] or "-", status]
+    if row.get("epic"):
+        parts.append(f"epic {row['epic']}")
     parts.append(f"{row['units_done']}/{row['units_total']} units")
     parts.extend(row["waits"])
+    if row.get("plan"):
+        parts.append(row["plan"])
+    if row.get("jira_missing"):
+        parts.append("Jira filing missing: " + " and ".join(row["jira_missing"]))
     if row["verdict"]:
         parts.append(f"verdict {row['verdict']}")
     if row["verification_skipped"]:
@@ -4221,6 +4494,25 @@ def cmd_slice(
         check_slice_deps(Path(args.bolt), {s["id"]: s for s in state["slices"]})
     except Fail as exc:
         raise Fail(EXIT_FINDINGS, exc.message) from None
+    missing = slice_jira_missing(state, sid)
+    if missing:
+        raise Fail(
+            EXIT_FINDINGS,
+            f"slice {sid} cannot be ready: Jira filing is missing " + " and ".join(missing) + ".",
+            findings=[
+                {
+                    "code": "jira-filing-missing",
+                    "slice": sid,
+                    "message": (
+                        "file the Slice's Epic and one Story per Unit as the last step of its "
+                        "Inception (crv-aidlc-inception references/jira-handoff.md), then run "
+                        f"`jira --bolt <p> --slice {sid} --epic KEY` and `jira --bolt <p> "
+                        "--unit <u> --story KEY`; or run `jira --bolt <p> --off --reason "
+                        '"<why>"`.'
+                    ),
+                }
+            ],
+        )
     gaps, informational = readiness_gaps(bolt, state, catalog, sid)
     note = " ".join((args.note or "").split())
     if gaps and not note:
@@ -4283,6 +4575,8 @@ def cmd_jira(
         args.on,
     ]
     unit_id = cast(str, args.unit)
+    if args.slice is not None and args.epic is None:
+        die(EXIT_USAGE, "--slice goes with --epic.")
     if args.story is not None or args.done:
         if args.unit is None:
             die(EXIT_USAGE, "--story and --done need --unit.")
@@ -4299,8 +4593,13 @@ def cmd_jira(
             die(EXIT_USAGE, f"'{key}' is not a Jira key (expected PROJ-123).")
     suffix, warnings = guard_owner(bolt, state, args.unit)
     if args.epic is not None:
-        jira["epic"], jira["mode"] = args.epic, "on"
-        note = f"epic {args.epic}"
+        if args.slice is not None:
+            find_slice(state, args.slice)["epic"] = args.epic
+            jira["mode"] = "on"
+            note = f"[slice {args.slice}] epic {args.epic}"
+        else:
+            jira["epic"], jira["mode"] = args.epic, "on"
+            note = f"epic {args.epic}"
     elif args.story is not None:
         find_unit(state, unit_id)["story"] = args.story
         note = f"[{args.unit}] story {args.story}"
@@ -4332,7 +4631,28 @@ def cmd_jira(
 
 def require_story(state: dict[str, Any], stage: dict[str, Any], unit: Optional[str]) -> None:
     """Refuse Construction for a unit with no Jira story, unless Jira is off."""
-    if unit is None or not is_construction_unit_stage(stage) or not story_missing(state, unit):
+    if unit is None or not is_construction_unit_stage(stage):
+        return
+    sid = find_unit(state, unit).get("slice")
+    if sid and slice_epic_missing(state, sid):
+        raise Fail(
+            EXIT_FINDINGS,
+            f"slice {sid} has no Jira Epic; Construction of unit {unit} cannot start.",
+            findings=[
+                {
+                    "code": "jira-slice-epic-missing",
+                    "stage": stage["id"],
+                    "unit": unit,
+                    "slice": sid,
+                    "message": (
+                        f"file the Slice's Epic with crv-create-jira-epic and run `jira --bolt "
+                        f"<p> --slice {sid} --epic KEY`, or run `jira --bolt <p> --off --reason "
+                        '"<why>"`.'
+                    ),
+                }
+            ],
+        )
+    if not story_missing(state, unit):
         return
     raise Fail(
         EXIT_FINDINGS,
@@ -5457,8 +5777,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--note", required=True)
     add("unpark", "Clear the hand-over note.")
 
-    sp = add("jira", "Record Jira keys: one epic per bolt, one story per unit.")
-    sp.add_argument("--epic", help="The bolt's Epic key; turns Jira on.")
+    sp = add(
+        "jira",
+        "Record Jira keys: a wrapper epic for the bolt, an epic per slice under it, one story "
+        "per unit (a unit's story goes under its slice's epic).",
+    )
+    sp.add_argument(
+        "--epic",
+        help="The Bolt's wrapper Epic key; with --slice, that Slice's Epic. Turns Jira on.",
+    )
+    sp.add_argument("--slice", help="With --epic: the Slice this Epic is for.")
     sp.add_argument("--unit", help="With --story or --done.")
     sp.add_argument("--story", help="The unit's Story key.")
     sp.add_argument("--done", action="store_true", help="The unit's Story is Done.")

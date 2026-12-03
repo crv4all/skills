@@ -10,6 +10,40 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-03
+
+### Fixed
+
+- **`status` and `next` follow execution order across Slices.** They listed and routed
+  Units and Slices in array order, so a Unit of a later Slice declared early (for example
+  a placeholder that was replaced) was offered before the Slice it depends on. Both now
+  order Slices by their dependencies and Units by theirs, offer a blocked Unit only when
+  nothing unblocked is left, and show each Unit's Slice and why it waits.
+
+### Added
+
+- **`next` tells a session to plan a Slice, and when.** `next --slice <s>` for a Slice
+  still in planning answered `build-and-test` blocked by "slice is not ready", which says
+  nothing about what to do. It now returns `plan-slice` for `crv-aidlc-inception`
+  (Later Slices). Planning of a Slice is due when the Slice before it, in execution order
+  and skipping cancelled ones, reaches Build and Test; earlier is shown as not due yet and
+  never refused. Bolt-level `next` adds `plan_next` once a later Slice is due, `status`
+  words each planning Slice "plan now" or "plan when sN reaches Build and Test", and
+  `crv-aidlc` answers "how will this Bolt be completed" with the four-step cycle per Slice.
+
+- **A Bolt has one wrapper Epic and every Slice an Epic of its own, and `slice --ready`
+  enforces the filing.** A Unit's Story goes under its Slice's Epic, never directly under
+  the wrapper; a single-Slice Bolt needs only the Bolt's Epic. The old "one Epic per Bolt"
+  left every Slice's Stories in one Epic, and a session that changed this left it
+  uncommitted, so other machines kept the old rule. With Jira not off and more than one
+  non-cancelled Slice: `slice --ready <s>` refuses until Slice `<s>` has an Epic
+  (`jira --slice <s> --epic KEY`) and every live Unit of it a Story; `decide` and `step`
+  on a Unit's Construction stage refuse while its Slice has no Epic; `status` and `next`
+  name what filing a ready Slice still lacks; `jira --epic` is shown as the wrapper once
+  Slices have Epics. Filing is the last step of a Slice's Inception
+  (`crv-aidlc-inception/references/jira-handoff.md`). A Bolt that already has ready
+  Slices without Epics is refused at its next Construction step: file them or turn Jira off.
+
 ## [0.2.1] — 2026-11-30
 
 ### Added
@@ -987,7 +1021,8 @@ mistake likely to recur:
 - `install.sh` counted results inside a pipeline, so the subshell's exit state
   was lost and a refused overwrite still exited `0`.
 
-[Unreleased]: https://github.com/crv4all/skills/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/crv4all/skills/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/crv4all/skills/releases/tag/v0.3.0
 [0.2.1]: https://github.com/crv4all/skills/releases/tag/v0.2.1
 [0.2.0]: https://github.com/crv4all/skills/releases/tag/v0.2.0
 [0.1.0]: https://github.com/crv4all/agent-skills/releases/tag/v0.1.0

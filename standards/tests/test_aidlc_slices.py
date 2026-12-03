@@ -188,6 +188,7 @@ def test_ready_without_gaps_is_recorded_and_logged(bolt: Bolt) -> None:
 
 def test_ready_lists_gaps_and_needs_a_note_to_go_on(bolt: Bolt) -> None:
     two_slices(bolt)  # Inception is not done
+    assert bolt.run("jira", "--off", "--reason", "not under test")[0] == 0
     code, data, _ = bolt.run("slice", "--ready", "s2")
     assert code == 1 and slice_of(bolt, "s2")["ready"] is None
     first = data["findings"][0]

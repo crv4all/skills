@@ -109,3 +109,61 @@ def test_a_digest_ends_at_a_table_or_a_code_fence(bolt: Bolt, follow: str) -> No
     lines = "".join(f"- point {i}\n" for i in range(10))
     ra_files(bolt, doc=f"# T\n\n## Digest\n{lines}{follow}\n## Body\ntext\n")
     assert bolt.run(*GATE)[0] == 0
+
+
+def test_status_and_next_follow_execution_order_across_slices(bolt: Bolt) -> None:
+    """Units and Slices are listed and routed in dependency/Slice execution order, not array order."""
+    from test_aidlc_slices import put, skip_inception
+
+    skip_inception(bolt)
+    # Declare later-Slice Units BEFORE Slice s1's Units (as happens when a placeholder Unit is replaced).
+    put(
+        bolt,
+        {
+            "slices": [
+                {"id": "s2", "name": "Later", "depends_on": ["s1"]},
+                {"id": "s1", "name": "First"},
+                {"id": "s3", "name": "Independent planning", "depends_on": ["s1"]},
+            ],
+            "units": [
+                {"id": "u2", "slice": "s2", "depends_on": [{"unit": "u9", "on": "done"}]},
+                {"id": "u7", "slice": "s3"},
+                {"id": "u9", "slice": "s1", "depends_on": [{"unit": "u8", "on": "done"}]},
+                {"id": "u8", "slice": "s1"},
+            ],
+        },
+    )
+    assert bolt.run("slice", "--ready", "s1")[0] == 0
+
+    data = bolt.run("status")[1]
+    assert [u["id"] for u in data["unit_details"]] == ["u8", "u9", "u2", "u7"]
+    assert [s["id"] for s in data["slice_details"]] == ["s1", "s2", "s3"]
+    assert data["current"] == {"stage": "functional-design", "unit": "u8"}
+    assert "functional-design [u8]" in data["next_action"]
+
+    nxt = bolt.run("next")[1]
+    assert nxt["stage"] == "functional-design" and nxt["unit"] == "u8"
+
+    text = bolt.run("status", "--format", "text")[2]
+    assert "  u8 | - | functional-design decide | s1\n" in text
+    assert "  u7 | - | functional-design decide | s3 | slice s3 is not ready\n" in text
+    assert "Current: functional-design [u8], step todo" in text
+    assert "Next: decide: functional-design [u8]" in text
+
+    # Once s1's Units finish, next routes to s1's build-and-test rather than blocked u2/u7.
+    finish(bolt, "u8", "u9")
+    nxt = bolt.run("next")[1]
+    assert nxt["stage"] == "build-and-test" and nxt["slice"] == "s1"
+
+
+def test_jira_supports_one_epic_per_slice(bolt: Bolt) -> None:
+    two_slices(bolt)
+    assert bolt.run("jira", "--slice", "s1")[0] == 2
+    code, data, _ = bolt.run("jira", "--slice", "s1", "--epic", "DAP-101")
+    assert code == 0, data
+    assert data["jira"]["slice_epics"] == {"s1": "DAP-101"}
+    assert row(bolt, "s1")["epic"] == "DAP-101"
+    assert row(bolt, "s2")["epic"] is None
+    text = bolt.run("status", "--format", "text")[2]
+    assert "  slice s1 | - | Ana | ready | epic DAP-101 | 0/2 units" in text
+    assert "Jira: slice epics s1=DAP-101, stories 0/3 filed, 0 done" in text

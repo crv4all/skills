@@ -56,7 +56,7 @@ In `docs/inception/delivery-planning/`:
 
 ## After the checkpoint
 
-After the checkpoint, file the epic and the unit stories as the Jira handoff in `SKILL.md` says.
+After the checkpoint and the load of the Slices, file the Epics and the Unit Stories as the Jira handoff in `SKILL.md` says, before `slice --ready`.
 
 ## Good
 
