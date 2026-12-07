@@ -17,7 +17,7 @@ File the wrapper Epic once (first Slice), then the Slice's Epic. Build the input
 - outcome and problem: the Bolt intent (wrapper) or the Slice goal, in plain words, with the problem it removes and who has it;
 - scope and out of scope: the Bolt's Slices (wrapper) or the Slice's Units, and what the requirements and the HLA exclude, each by name;
 - success criteria: the measurable outcomes of the requirements, or the Slice's definition of done;
-- context: the architecture decisions that bind the work, written out in plain words (resolve a cited id with `aidlc_state.py context --bolt <p> --id <id>`), and what exists today.
+- what exists today goes into Problem, and the architecture decisions that bind the work go into Technical notes, each written out in plain words (resolve a cited id with `aidlc_state.py context --bolt <p> --id <id>`); planning ids only under Links, in parentheses after a plain label.
 
 Ask the person for the project and team; never guess them. Record each key as above.
 
