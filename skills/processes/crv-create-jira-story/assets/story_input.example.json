@@ -11,7 +11,12 @@
     "capability": "the ingest endpoint to reject expired tokens with a 401",
     "benefit": "a stale client fails loudly instead of writing under a revoked identity"
   },
-  "context": "Ingest currently checks the token signature but not its expiry, so a revoked client keeps writing until its key rotates. Expiry is already present in the claim set.",
+  "context": "Ingest currently checks the token signature but not its expiry, so a revoked client keeps writing until its key rotates. Expiry is already present in the claim set. The platform team decided that a revoked identity must fail on its next request, not at the next key rotation, so the check belongs in the ingest endpoint and not in a nightly job. This story unblocks the audit export, which assumes every stored row was written under a valid token.",
+  "scope": [
+    "The expiry check in the ingest request handler",
+    "A 401 response with a structured error body",
+    "The rejection log line"
+  ],
   "acceptance_criteria": [
     "A request carrying an expired token returns 401 and writes nothing",
     "A request carrying a valid token is unaffected",
@@ -38,6 +43,15 @@
   "out_of_scope": [
     "Key rotation itself",
     "Changing the token lifetime"
+  ],
+  "notes": [
+    "Repository `ingest-service`, handler `src/ingest/handler.py`; the claim set already carries `exp`."
+  ],
+  "references": [
+    {
+      "label": "Token expiry design note (D12)",
+      "url": "https://example.atlassian.net/wiki/spaces/ABC/pages/1"
+    }
   ],
   "labels": ["ingest", "auth"]
 }

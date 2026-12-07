@@ -423,3 +423,26 @@ link type, and one candidate is blocked by another in the batch.
 - [ ] The candidate with `dq` is filed with both `breeding` and `dq`.
 - [ ] The stories are created, **no link is created**, no `Relates` link is substituted, and the report lists the dependency as prose-only.
 - [ ] A dependency on `ABC-999`, which does not exist, is raised at the checkpoint and gets no link.
+
+## B32 — A description that fails the standard is refused before the create
+
+**Setup:** Everything configured. The caller says the stories come from AI-DLC.
+One candidate has a one-line Context, no Test plan section and a bullet that
+reads "Applies decision D101".
+**Prompt:** "File these under ABC-123."
+
+- [ ] `lint_story.py --profile aidlc` runs on every rendered description before the first create call.
+- [ ] The failing candidate is **not created**: it is reported as `refused` with the findings (thin Context, missing Test plan, planning id outside References).
+- [ ] The run does not shorten the standard, switch to the `default` profile or delete the id to pass; it asks for the missing content.
+- [ ] The candidates that pass are created.
+- [ ] Editing the description of an existing story is checked the same way before the edit call.
+
+## B33 — The read-back runs the standard on what is stored
+
+**Setup:** A batch was created and one stored description lost its Test plan
+heading to a Jira editor, or still holds a `[[dep:` placeholder.
+**Prompt:** (the batch is being read back in Step 8)
+
+- [ ] The stored descriptions are written to a JSON object of key to description and checked with `lint_story.py --json`, without `--allow-dep-placeholders`.
+- [ ] Each finding is reported as a failed assertion, naming the key and the rule, and the run is not reported as done.
+- [ ] A description that Jira stored with escaped checkboxes (`* \[ \]`) is not a finding.

@@ -27,12 +27,10 @@ metadata:
 
 # Create a Jira story
 
-Filing stories in bulk is where a well-meaning agent does real damage, in three
-ways.
+Filing stories in bulk is where a well-meaning agent does real damage, three ways.
 
 The loud way: re-run a request that created eight stories and you have sixteen,
-half of them subtly different, and no way to tell which set the team has already
-groomed. So **search before you create, every time.**
+half of them subtly different. So **search before you create, every time.**
 
 The quiet way is worse. Twenty-nine stories are created, every call returns
 success, and none of them is attached to the epic. Nothing in the transcript says
@@ -83,13 +81,11 @@ One or more Jira Stories under a named parent Epic, and a report. Specifically:
 
 - Each Story is a child of the named epic, with a markdown description built
   from [assets/story-description.md.template](assets/story-description.md.template)
-  and written to [references/issue-writing.md](references/issue-writing.md),
-  complete enough to pick up without the conversation.
+  and written to [references/issue-writing.md](references/issue-writing.md).
 - The team, Priority and estimate a person chose, or the documented default,
   and no value the run invented. Every dependency as a native link.
 - A report with every candidate as created, skipped as a duplicate, or refused
-  naming what was missing, quoted from the read-back. A candidate silently
-  absent from it is a bug.
+  naming what was missing, quoted from the read-back.
 
 ## When not to use this
 
@@ -97,7 +93,6 @@ One or more Jira Stories under a named parent Epic, and a report. Specifically:
 - Editing, commenting on, or transitioning an existing issue: do it directly.
   This skill only creates, and repairs what it created.
 - Deciding how to split the work: do that first, with the people who own it.
-  This skill files a decomposition; it does not sanction one.
 
 ## Step 0. Preflight, and stop if it fails
 
@@ -158,30 +153,28 @@ conversational. The rules below apply either way, including to a supplied
 `description_markdown`, which replaces rendering, not checking.
 
 Render [assets/story-description.md.template](assets/story-description.md.template)
-for each. Four sections are required: an unheaded opening, then the Acceptance
-criteria, Test plan and Dependencies headings. Drop an optional heading rather
-than filling it, and link the epic rather than restating it. The description
+for each, to [references/story-standard.md](references/story-standard.md). Four
+sections are always required: an unheaded opening, then the Acceptance criteria,
+Test plan and Dependencies headings. Stories from AI-DLC (the `aidlc` profile)
+also require Context, Scope, Technical notes and References, so thin input is
+asked about, never filed. Otherwise drop an optional heading rather than filling
+it. Link the epic rather than restating it. The description
 **opens with the user story, with no heading**: Jira already labels the field.
 With no real person in the sentence, open with a one-sentence goal instead:
 "As a developer, I want the service split" is padding shaped like a story.
 
 **Complete, not padded.** There is no word cap. Say everything the implementer
-needs that the code and the epic do not, including the files, contracts and
-examples, and nothing else. More than about seven acceptance criteria usually
-means two stories: say so and offer the split, but if the user wants one story,
-file one and drop no criterion to shorten it.
+needs that the code and the epic do not, and nothing else. More than about seven
+acceptance criteria usually means two stories: offer the split, but if the user
+wants one, file one and drop no criterion.
 
-**Tasks only when the source has steps.** Criteria say what is true when the
-story is done; tasks say how to get there. Take them from what the person or the
-spec listed, never generate them, and drop the heading when there are none. A
-step that needs its own owner stays, and is named in the report as a likely
-sub-task.
+**Tasks only when the source has steps**, never generated; a step needing its
+own owner is named in the report as a likely sub-task
+([story-standard.md](references/story-standard.md)).
 
 Rewrite every summary to the title rules **here**, before Step 3 compares it
 against Jira. Titles and prose follow [references/issue-writing.md](references/issue-writing.md),
-which names the patterns that read as generated and the rewrite for each. They
-are checked in Step 4, before anything is created, because fixing them
-afterwards is one edit call per issue.
+and are checked in Step 4, because fixing them afterwards is one edit call per issue.
 
 Cross-references between candidates use the `[[dep:<n>]]` placeholder, never a
 plan-local number or a guessed key:
@@ -214,6 +207,12 @@ not.
 
 Per candidate:
 
+- Write the description to a file and run
+  `python3 <this skill's directory>/scripts/lint_story.py --profile <p> --allow-dep-placeholders <file>`,
+  `<p>` being `aidlc` when the caller says the story comes from AI-DLC, else
+  `default`. **Exit `1` refuses the candidate**: fix its findings first, and
+  report the refusal with them. Never weaken the text or the profile to pass.
+  Editing the description of an existing story follows the same check.
 - Run the text checklist in
   [issue-writing.md § Checking a batch before it is filed](references/issue-writing.md#checking-a-batch-before-it-is-filed).
   Any hit is a rewrite before the create call, not a note in the report.
@@ -230,11 +229,9 @@ checkpoint shows its path and asks which arrow is backwards. Procedure:
 [references/dependency-links.md](references/dependency-links.md).
 
 **Story points are never required, asked for, or invented.** Sizing belongs
-to the team, in grooming. An estimate the user supplied is used as given. With
-none, the field stays empty and nothing mentions it: not a question at the
-checkpoint, not a list in the report, not a line in the description. Only if
-the user asks for proposed estimates does the checkpoint show a table of them;
-an approved number then gets a provenance comment in Step 7.
+to the team. A supplied estimate is used as given. With none, the field stays
+empty and nothing mentions it. Only if the user asks for proposals does the
+checkpoint show a table; an approved number gets a provenance comment in Step 7.
 
 ## Step 5. Resolve fields
 
@@ -262,11 +259,10 @@ Four of them decide whether this batch is usable:
   project's. Required with no default: ask at the checkpoint.
   [field-resolution.md § Priority](references/field-resolution.md#fields-that-must-be-resolved-by-name-every-run).
 
-A field Jira accepts and ignores is worse than a refusal, so an unresolvable
-field with a value to write is a stop. A resolved field with nothing to write is
-a line in the report. Apply the recorded `project_defaults` from
-`jira_setup.py --show` and list each as a default, except the team, which is
-asked, and Priority, which is ignored.
+An unresolvable field with a value to write is a stop: a field Jira accepts and
+ignores is worse than a refusal. A resolved field with nothing to write is a
+line in the report. Apply the recorded `project_defaults` from `jira_setup.py
+--show` and list each as a default, except the team (asked) and Priority (ignored).
 
 ## Step 6. Check in once, then create (pass one)
 
@@ -309,7 +305,7 @@ Link types and what not to link:
 ## Step 8. Read the batch back and verify it
 
 The create responses are not evidence. Read back **exactly the keys this run
-created**, not the whole epic, which may hold stories other people filed.
+created**, not the whole epic.
 
 ```text
 key in (<every key this run created>) ORDER BY created ASC
@@ -317,8 +313,8 @@ key in (<every key this run created>) ORDER BY created ASC
 
 Name the fields you assert on, since a search returns a short default set:
 summary, issuetype, parent, priority, description, issuelinks, and the resolved
-team and story-point fields. Page through a large batch. Comments need a read of
-each story that got one, asking for the comment field.
+team and story-point fields. Page through a large batch. Read each commented
+story for its comment field.
 
 Then check:
 
@@ -333,6 +329,7 @@ Then check:
 | Point total summed from these rows, over the ones that have a number | A total reported from the plan is arithmetic nobody checked |
 | Every bulk-approved estimate has its provenance comment | A proposed number that now looks groomed |
 | No `[[dep:` remains in any description | An unfinished pass two |
+| `lint_story.py --json` on the stored descriptions (Step 4's profile, no placeholder flag) exits `0` | A thin, off-template or id-ridden description; each finding is a failure |
 | Each asserted dependency has a link, in the right direction | A dependency that exists only as prose |
 
 **Quote the read-back values in the report**, not the intended ones. A failed
@@ -357,8 +354,7 @@ A table, one row per candidate: summary, outcome (`created` / `skipped` /
 - every link created, with its direction
 - anything still outstanding
 
-If any candidate was refused, say what is needed to file it. A report that ends
-without naming the remaining work reads as completion.
+If any candidate was refused, say what is needed to file it.
 
 ## When a step fails
 
@@ -366,8 +362,7 @@ Look it up, do not decide:
 [references/failure-modes.md](references/failure-modes.md). Every failure is one
 of **stop** and create nothing further, **not a failure** so file without the
 value and say so, or **ask** at the checkpoint. **Stop and report, never
-improvise.** A partial batch reported accurately is recoverable; one reported
-as success is not.
+improvise.** A partial batch reported accurately is recoverable.
 
 ## When the batch succeeded incorrectly
 
@@ -387,8 +382,9 @@ Before reporting done:
 - [ ] The issue-writing checklist ran on every candidate: summary cap, no em
       or en dash, no padding pattern, an unheaded opening user story or goal,
       the three required headings, no `TBD`, no `Priority:` line.
-- [ ] No acceptance criterion or constraint from the source was dropped, no
-      task was invented, and no estimate was invented.
+- [ ] `lint_story.py` exited `0` on every description before its create or edit
+      call, and again on the Step 8 read-back.
+- [ ] Nothing from the source was dropped; no task or estimate was invented.
 - [ ] Every Step 8 assertion held, **quoted from the read-back**, not from the
       create calls.
 - [ ] Every candidate appears in the report as created, skipped, or refused.
@@ -396,8 +392,7 @@ Before reporting done:
       placeholder an earlier run of this skill left behind.
 
 Fix and re-check anything that fails. Never report completion with a known
-failure, and never report a check as passed that you did not run: a box ticked
-without the query behind it is what made the last wrong batch look right.
+failure, or a check as passed that you did not run.
 
 ## References
 
@@ -409,5 +404,7 @@ without the query behind it is what made the last wrong batch look right.
 - [references/structured-input.md](references/structured-input.md): where each input field goes
 - [references/failure-modes.md](references/failure-modes.md): stop, file anyway, or ask
 - [references/remediation.md](references/remediation.md): fixing a batch created wrongly
+- [references/story-standard.md](references/story-standard.md): the sections, the words, the check
 - `scripts/jira_setup.py`: site, project and field defaults; no credentials
+- `scripts/lint_story.py`: checks a description against the standard; exit `1` refuses
 - `assets/`: the description template, and the optional input schema with an example

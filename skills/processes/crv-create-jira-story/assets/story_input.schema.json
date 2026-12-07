@@ -73,7 +73,15 @@
       "minLength": 1,
       "description": "One sentence saying what is true afterwards and why it matters, rendered as the unheaded opening line of the description in place of the user story. For work with no real person in the sentence, such as a refactor or a migration, where \"As a developer, I want\" would be filler. Supply this or user_story, not both."
     },
-    "context": { "type": "string" },
+    "context": {
+      "type": "string",
+      "description": "Why the story exists, rendered under the Context heading: what exists today, the decisions that bind the work written out in plain words, and what the story unblocks. Required with at least 60 words under the aidlc profile of lint_story.py."
+    },
+    "scope": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "What is built or decided, by real names, rendered as bullets under the Scope heading."
+    },
     "tasks": {
       "type": "array",
       "items": { "type": "string", "minLength": 1 },
@@ -115,6 +123,23 @@
       "type": "array",
       "items": { "type": "string", "minLength": 1 },
       "description": "Rendered under the Technical notes heading: files, contracts, a sample payload, prior art, links. Nothing here is length-capped."
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "url"],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A plain label. A planning id may follow it in parentheses, and may appear nowhere else in the description."
+          },
+          "url": { "type": "string", "minLength": 1 }
+        }
+      },
+      "description": "Documents the reader may need, rendered as '<label>: <url>' bullets under the References heading, in the order given. Planning ids belong here only."
     },
     "labels": {
       "type": "array",
