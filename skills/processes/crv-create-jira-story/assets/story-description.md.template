@@ -1,63 +1,75 @@
 <!--
 Rendered into the Story description as markdown. Delete this comment when
-rendering.
+rendering. The standard is references/story-standard.md and
+scripts/lint_story.py checks it; sections stay in the order below.
 
-Four required sections, in this order: the opening statement, then the
-Acceptance criteria, Test plan and Dependencies headings. Keep all four and
-fill them, using "None" where that is the honest answer.
+Required in every story: the opening statement, then the Acceptance criteria,
+Test plan and Dependencies headings. Keep all four and fill them, using "None"
+under Dependencies where that is the honest answer.
+
+Under the aidlc profile (a story that comes from a planning process) Context,
+Scope, Technical notes and References are required too. Under the default
+profile they are optional: drop the heading rather than filling it.
 
 The opening statement has no heading. Jira already labels the field
 Description, and "As a / I want / So that" says what it is, so a "User story"
 heading above it only repeats the frame.
 
 When no real person is in the sentence (a refactor, a migration, a platform
-change), open with a goal instead: one sentence saying what is true afterwards
-and why it matters, also with no heading. "As a developer, I want OrderService
-split" is filler shaped like a user story. "OrderService is split into pricing
-and persistence, so a pricing change deploys without a database migration" is
-a goal.
+change), open with a goal instead: one to three sentences saying what is true
+afterwards and why it matters, also with no heading. "As a developer, I want
+OrderService split" is filler shaped like a user story. "OrderService is split
+into pricing and persistence, so a pricing change deploys without a database
+migration" is a goal.
 
-Every other heading is optional. Drop an optional heading entirely when it has
-no content. An empty optional heading is noise, and a story carrying eight
-headings for two facts is why the last batch was unreadable.
+An empty optional heading is noise. Drop it.
 
 There is no word cap. Say everything the implementer needs that the code and
 the epic do not already say, and cut the padding rather than the content. The
-prose rules, the banned punctuation and the placeholder rules are in the
-issue-writing reference.
+prose rules, the banned punctuation, the placeholder rules and the rule on
+planning ids are in the issue-writing reference and the story standard.
 -->
 
 As a <role>
 I want <capability>
 So that <benefit>
 
+## Context
+
+<Required under the aidlc profile, at least 60 words. Say what exists today
+(current models, tables, jobs or gaps, by name) and what is wrong or missing;
+the decisions already taken that bind this work, each written out in plain
+words and never as a bare id; and where the story sits, what it unblocks and
+why in that order. Link the epic rather than restating it.>
+
+## Scope
+
+<Required under the aidlc profile. What is built or decided, by real names:
+models, tables, seeds, macros, files, contracts, approvals. Bullets.>
+
 ## Acceptance criteria
 
-- [ ] <A condition checkable by someone who did not write the code. A
-  Given/When/Then over several lines is fine when the condition needs it.>
+- [ ] <A condition checkable by someone who did not write the code, specific
+  enough to fail. A Given/When/Then over several lines is fine when the
+  condition needs it.>
 - [ ] <Another>
 
 ## Test plan
 
-<How this gets verified, and by whom. Name the level, unit or integration or
-manual, because "tested" without a level is how a gap gets agreed to twice.>
+- <Level>: <How this gets verified, and by whom. Name the level, unit, data
+  test, integration, contract, manual review or sign-off, because "tested"
+  without a level is how a gap gets agreed to twice.>
 
 ## Dependencies
 
-<Other stories, teams, or access this waits on. "None" when there are none.
+<Other stories, teams, or access this waits on, each with the reason in words.
+"None" when there are none.
 
 Name a real Jira key, never a plan-local number. During the first pass a key
 does not exist yet, so write the placeholder `[[dep:<n>]]` and replace it with
 the real key in the backfill pass. Every dependency named here also gets a
 native issue link; this section is for the human, the link is for every tool the
 team uses.>
-
-## Context (optional)
-
-<What the implementer cannot get from the code or from the epic: the current
-behaviour, the file or service involved, the decision already taken. Link the
-epic rather than restating it. Drop this heading when the epic and the
-acceptance criteria already say everything.>
 
 ## Tasks (optional)
 
@@ -69,12 +81,22 @@ acceptance criteria already say everything.>
 
 ## Out of scope (optional)
 
-<What this story deliberately does not do, when a reader would assume it does.>
+<What this story deliberately does not do, when a reader would assume it does,
+and where it is done instead.>
 
-## Technical notes (optional)
+## Technical notes
 
-<The detail the implementer would otherwise go looking for: the files, tables,
-endpoints and contracts involved, a sample payload or query, prior art, and
-anything already ruled out with the reason. Copy in what is short and belongs to
-this story. Link what lives and changes elsewhere, because a copy of it goes
-stale where it sits.>
+<Required under the aidlc profile for work in a repository. The detail the
+implementer would otherwise go looking for: the repository, files, tables,
+endpoints and contracts involved by name and version, a sample payload or query,
+prior art, and anything already ruled out with the reason. Copy in what is short
+and belongs to this story. Link what lives and changes elsewhere, because a copy
+of it goes stale where it sits.>
+
+## References
+
+- <Plain label>: <link>
+
+<Required under the aidlc profile. One bullet per document the reader may need,
+each with a plain label and a link. Planning ids may appear here and nowhere
+else, in parentheses after the label.>

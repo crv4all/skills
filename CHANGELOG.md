@@ -10,6 +10,30 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`crv-create-jira-story` holds every description to a written standard, mechanically.**
+  Stories filed from an AI-DLC Bolt came out as a one-line goal, criteria, "Blocked by none"
+  and a "Notes" line of planning ids: the hand-off mapped only four fields, the rule "write
+  no planning ids" deleted meaning instead of asking for it in words, and nothing checked
+  the result against the template. `references/story-standard.md` now defines the sections,
+  and `scripts/lint_story.py` (profiles `default` and `aidlc`) checks them: Context of at
+  least 60 words, Scope, Test plan, Technical notes, References, and no planning id outside
+  References. Step 4 refuses to create or edit a description that exits 1, and the Step 8
+  read-back runs it again on what Jira stored. The description template gains Scope and
+  References, Context becomes a required section for AI-DLC stories, and the input schema
+  gains `scope` and `references`.
+
+### Changed
+
+- **The AI-DLC Jira hand-off builds each Story and Epic from the full write-ups.** Stories now
+  take their context, scope, test plan, dependency reasons, contract names and references from
+  the Unit's whole write-up, the decisions it cites resolved in words, and the technical
+  design, and Epics from the requirements and architecture bodies, not their digests. The
+  profile `aidlc` check is mandatory before filing, and each Story's text lives in the Bolt at
+  `docs/inception/jira/stories/` so Jira is only ever created or edited from a checked file.
+  Planning ids may appear only under References, with the meaning written out everywhere else.
+
 ## [0.3.0] — 2026-12-03
 
 ### Fixed

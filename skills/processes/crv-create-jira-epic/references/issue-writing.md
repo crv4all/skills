@@ -167,6 +167,18 @@ it is shorter.
 | Epic: Phase 1 platform enablement work stream | Ingest runs on the shared platform |
 | Refactor and optimise the legacy service layer as needed | Split OrderService into pricing and persistence |
 
+## Planning ids
+
+A planning tool numbers things the Jira reader cannot resolve: requirements,
+stories, decisions, units, slices, contracts, a specification's own ids. Deleting
+the id deletes the meaning, so **write what the id means, in words.** "The
+resolver keeps every override in an append-only ledger" says what "D101" only
+points at.
+
+Ids may appear in one place: the References section, in parentheses after a plain
+label, for traceability. Anywhere else in the summary or description they are a
+rewrite. Jira keys (`ABC-15`) are not planning ids and are fine anywhere.
+
 ## The description
 
 Write the thing the implementer cannot get from the code or from the epic. Then
@@ -212,6 +224,8 @@ felt:
 - neither summary nor description contains `TBD`, `TODO`, `N/A`, or a `Priority`
   line
 - no Priority field appears in the create payload
+- a story description passes `scripts/lint_story.py`, which also finds planning ids
+  outside References
 
 Then the ones that need reading:
 
