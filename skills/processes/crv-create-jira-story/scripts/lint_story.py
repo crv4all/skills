@@ -222,6 +222,9 @@ def lint(text: str, profile: dict[str, Any]) -> list[dict]:
             continue
         if in_fence:
             continue
+        # HTML comments are not rendered in Jira (for example the generated
+        # aidlc-refs block markers); their '-->' is not an arrow in the text.
+        line = re.sub(r"<!--.*?-->", "", line)
         for rule, pattern in GENERIC:
             if profile.get("allow_dep_placeholders") and rule == "unfilled dependency placeholder":
                 continue
